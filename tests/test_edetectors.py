@@ -52,3 +52,12 @@ def test_windows_and_time_chunks():
     for k in w:
         assert np.fmin(r1["alarm"][k], r2["alarm"][k]) == r["alarm"][k]
     np.testing.assert_allclose(r2["M_last"], r["M_last"])
+
+
+def test_first_alarm_and_window_max_agree_with_e_sr():
+    rng = np.random.default_rng(4)
+    Z = rng.choice(3, size=(300, 1000), p=[0.85, 0.1, 0.05])
+    r = ed.e_sr(Z, np.array([0.85, 0.1, 0.05]), P, gamma=50.0, return_path=True)
+    for w in ed.WINDOWS:
+        np.testing.assert_array_equal(ed.first_alarm(r["M"], 50.0, w), r["alarm"][w])
+        np.testing.assert_array_equal(ed.window_max(r["M"], w) >= 50.0, np.isfinite(r["alarm"][w]))

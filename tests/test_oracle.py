@@ -43,3 +43,13 @@ def test_band_probs_equal_p_at_correct_forecasts(level):
     q = oracle.band_probs(a, b, rho, NU)
     np.testing.assert_allclose(q, np.broadcast_to(oracle.p_null(level), q.shape), atol=1e-8)
     assert oracle.kl(q, oracle.p_null(level)).max() < 1e-12
+
+
+@pytest.mark.parametrize("level", [0.9, 0.95])
+def test_model_oracle_with_pre_break_parameters_bets_p(level):
+    # CHECK I: beta_post = 0.70 is the forecaster's own model, so its band probabilities are p
+    _, tr = next(oracle.truth_chunks(400, 0.85, 8, 11, chunk=8, beta_posts=(0.70,)))
+    np.testing.assert_array_equal(tr["sig_mo"][0.70], tr["sig"])
+    var, covar = oracle.forecasts(tr, level, NU)
+    q = oracle.model_oracle_q(tr, var, covar, 0.70, NU)
+    np.testing.assert_allclose(q, np.broadcast_to(oracle.p_null(level), q.shape), atol=1e-8)
