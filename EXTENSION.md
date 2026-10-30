@@ -66,3 +66,61 @@ Delays are median [IQR]. The paired difference is oracle (matched) − theirs on
 | one scenario, checks A–F | `experiments/11_oracle_k1.py --scenario t400_b085 --level 0.95` |
 | t* ∈ {850, 950} sims | `python -c "from src import power_sims; [power_sims.get(t, 0.85, 2000, 2026) for t in (850, 950)]"` |
 | full grid, tables, figures | `experiments/11_oracle_k1.py --grid --jobs 3` (about 10 min) |
+
+## 2. Model oracle (knows β_post, not t*)
+A detector between theirs and the state oracle of § 1. Each day it runs a second GARCH(1,1)/DCC filter on the observed returns with the post-break parameters (β_G = β_Q = β_post; otherwise as before, started like the forecaster's filter). It bets that model's band probabilities against the issued forecasts: q_t = band_probs(VaR_t/(σ̃_X,t s), CoVaR_t/(σ̃_Y,t s), ρ̃_t), in the same joint SR recursion. Same paths as § 1 (K = 1, M = 2000).
+
+**Why it is a genuine e-detector.** The state oracle switches from p to the true q_t at t*, so it needs the break date. The model oracle applies **one predictable rule in every world**, so E[E_t | F_{t−1}] = 1 under the null whatever β_post is assumed. Its null behaviour is random, so its threshold can be calibrated by simulation like theirs: γ_cal is the 0.9-quantile of max M_t over the window on fresh null paths (B = 5000, seed 2027).
+
+Checks: the recomputed indicators equal the saved ones. After the break the model filter equals the true σ, ρ (median difference 0 over days t*+100..n). With β_post = 0.70 the filter is the forecaster's and |q_t − p| ≤ 2e-11, so that case is trivial and left out. Under the null the mean of E_t is 1 (|z| < 1.6), and the daily log-bet equals −KL(p‖q_t) to 3 digits. The mean of M_t matches t up to t = 50 but falls below it later (|z| up to 18): M_t is very heavy-tailed under the null, since each start date's wealth drifts down by KL ≈ 0.02 nats/day, so its sample mean is unreliable. Size, checked directly below, is fine.
+
+### Thresholds and size, α = β = 0.95
+Size is measured on an independent null set: the saved t* = 1000 paths. α = β = 0.90 is similar.
+
+| β_post | γ_cal matched (SE) | 10,000 / γ_cal | size, γ = 10,000 | size, calibrated matched | size, calibrated day 1 |
+|---|---|---|---|---|---|
+| 0.75 | 3436 (90) | 2.9 | 0.014 | 0.102 | 0.102 |
+| 0.80 | 5370 (180) | 1.9 | 0.056 | 0.108 | 0.107 |
+| 0.85 | 5248 (206) | 1.9 | 0.061 | 0.113 | 0.110 |
+
+### Power and delay, α = β = 0.95
+Rejection is by day 1000, with the share detected after t* in brackets. Delay is the median over alarms after t*. "Model" is the calibrated matched version.
+
+| t* | β_post | theirs | state oracle | model, γ = 10⁴ | model | delay: theirs | delay: state | delay: model | paired diff vs theirs (95% CI) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.85 | 1.000 (1.000) | 1.000 | 1.000 | 1.000 | 250 | 250 | 250 | 0 |
+| 400 | 0.85 | 0.995 (0.966) | 1.000 | 1.000 (0.987) | 1.000 (0.971) | 174 | 94 | 110 | −50 (−54, −46) |
+| 700 | 0.85 | 0.893 (0.820) | 0.973 | 0.951 (0.913) | 0.969 (0.898) | 160 | 75 | 105 | −45 (−47, −41) |
+| 800 | 0.85 | 0.632 (0.549) | 0.921 | 0.811 (0.771) | 0.868 (0.789) | 132 | 69 | 97 | −37 (−40, −34) |
+| 850 | 0.85 | 0.441 (0.352) | 0.840 | 0.644 (0.598) | 0.742 (0.656) | 107 | 63 | 87 | −27 (−30, −24) |
+| 900 | 0.85 | 0.266 (0.171) | 0.707 | 0.398 (0.346) | 0.518 (0.425) | 73 | 53 | 69 | −17 (−19, −16) |
+| 950 | 0.85 | 0.141 (0.040) | 0.351 | 0.142 (0.086) | 0.225 (0.122) | 39 | 34 | 39 | −3 (−7, −1) |
+| 1000 (no break) | 0.85 | 0.104 | 0 | 0.061 | 0.113 | | | | |
+| 0 | 0.75 | 0.380 | 0.329 | 0.329 | 0.664 | 519 | 792 | 688 | 0 (−2, 0) |
+| 0 | 0.80 | 0.898 | 0.977 | 0.977 | 0.991 | 362 | 367 | 328 | −20 (−23, −16) |
+
+McNemar p < 0.001 against theirs in every break scenario except t* = 0, β_post = 0.85, where all detectors reject. Full tables, including the day-1 window, are in `data/derived/exp12_grid_M2000_s2026_*.csv`, and delays are plotted in `figures/exp12_delays.png`.
+
+![Rejection rates: theirs vs state oracle vs model oracle](docs/img/exp12_power.png)
+
+### What it pays before the break, α = β = 0.95
+| t* | mean Σ_{s≤t*} log E_s (SE) | −Σ KL(p‖q_s) | median M_t* | state oracle M_t* |
+|---|---|---|---|---|
+| 400 | −8.8 (0.08) | −9.0 | 54 | 400 |
+| 700 | −15.6 (0.11) | −15.7 | 53 | 700 |
+| 850 | −19.0 (0.12) | −19.1 | 52 | 850 |
+| 950 | −21.2 (0.12) | −21.4 | 55 | 950 |
+
+### Findings
+- **No head start.** Betting as if broken costs KL(p‖q_t) ≈ 0.022 nats/day before the break. Each start date's wealth decays, and M_t* settles at about Σ_k e^{−0.022k} ≈ 1/KL ≈ 50 whatever t* is. The state oracle enters the break at M_t* = t*, i.e. log 400 to log 950 against log 50 ≈ 3.9.
+- **So the state oracle's late-break advantage is mostly the head start.** The gap from the model oracle to the state oracle widens with t*: detected after the break, 0.97 vs 1.00 at t* = 400, 0.66 vs 0.84 at t* = 850, 0.43 vs 0.71 at t* = 900. Early breaks are different: at t* = 400 the model oracle (110 days) closes about 80% of the delay gap between theirs (174) and the state oracle (94).
+- **At the same 10% size it still beats theirs everywhere.** Post-break detection is about doubled for late breaks (0.66 vs 0.35 at t* = 850). Paired delays are 45–50 days shorter for t* ≤ 700, shrinking to 3 days at t* = 950, where censoring dominates.
+- **Doob's γ = n/ι is 1.9–2.9× too high,** giving size 1–6%. Calibration matters most for small breaks. At β_post = 0.75 the calibrated model oracle rejects 0.66, against 0.38 for theirs and 0.33 for the state oracle at γ = 10⁴. The state oracle's small-break loss in § 1 was the threshold, not the bet. At t* = 0 the two oracles coincide at γ = 10⁴, because the model filter converges to the truth in the pre-sample.
+- **Calibrated size is slightly above 10% at α = β = 0.95** (0.107–0.113 on the independent set, within 3 combined SE). This is the same closest-quantile effect as their thresholds.
+
+### How to reproduce
+| result | command |
+|---|---|
+| tests (alt filter, model oracle q, window max) | `.venv/bin/pytest -q tests/test_dgp.py tests/test_oracle.py tests/test_edetectors.py` |
+| one scenario, checks A, G–K | `experiments/12_model_oracle_k1.py --scenario t400_b085 --level 0.95` (about 5 min) |
+| full grid, thresholds, tables, figures | `experiments/12_model_oracle_k1.py --grid --jobs 3` (about 20 min; needs exp 11's grid caches) |
