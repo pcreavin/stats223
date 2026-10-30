@@ -131,3 +131,18 @@ def test_sims_io_roundtrip(tmp_path, monkeypatch):
     assert back["I_VaR"].dtype == np.int8 and meta["K"] == 2
     assert [m["name"] for m in sims_io.list_sims(level=0.95)] == [name]
     assert sims_io.list_sims(level=0.9) == []
+
+
+def test_alt_filters_leave_output_unchanged_and_reproduce_forecaster():
+    p = dgp.DGPParams(K=1, t_break=150, break_in_X=True, beta_post=0.85, **SMALL)
+    base = dgp.simulate_and_filter(4, p, np.random.default_rng(5), draw_dim=11, return_true=True)
+    pre, post = (p.garch_pre, p.dcc_pre), (p.garch_post, p.dcc_post)
+    *out, alt = dgp.simulate_and_filter(4, p, np.random.default_rng(5), draw_dim=11, return_true=True,
+                                        alt_filters=[pre, post])
+    for a, b in zip(base, out):
+        np.testing.assert_array_equal(a, b)                       # no extra draws, same arithmetic
+    np.testing.assert_array_equal(alt[0][0], base[1])             # pre-break parameters: the forecaster itself
+    np.testing.assert_array_equal(alt[0][1], base[2])
+    # post-break parameters track the true volatility after the break (start-up transient decays like 0.85^k)
+    rel = np.abs(alt[1][0][:, 250:] - base[3][:, 250:]) / base[3][:, 250:]
+    assert np.median(rel) < 1e-3
