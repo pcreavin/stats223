@@ -8,6 +8,9 @@ q_t = P_true(Z_t = j | F_{t-1}), j = 0 (no sector VaR miss), 1 (sector miss, ban
 With s = sqrt((nu-2)/nu), X_t / (sigma_X,t s) and Y_t / (sigma_Y,t s) are standard bivariate t_nu with
 correlation rho_t, so with a_t = VaR_t / (sigma_X,t s) and b_t = CoVaR_t / (sigma_Y,t s):
   q_sector = P(T1 > a_t),  q_joint = P(T1 > a_t, T2 > b_t).
+
+The MODEL oracle (model_oracle_q) uses the same formula with sigma, rho from a second GARCH/DCC filter on the
+observed returns with the POST-break parameters (it knows beta_post, not t* or the true state).
 """
 from __future__ import annotations
 
@@ -60,19 +63,30 @@ def params(t_star: int, beta_post: float, K: int = 1) -> dgp.DGPParams:
     return dgp.DGPParams(**{**p.__dict__, "K": K})
 
 
+def model_params(beta_post: float) -> tuple:
+    """(garch, dcc) of the model oracle's filter: the post-break parameters for every series (break_in_X)."""
+    p = dgp.DGPParams(beta_post=beta_post)
+    return p.garch_post, p.dcc_post
+
+
 def truth_chunks(t_star: int, beta_post: float, M: int, seed: int, chunk: int = 500, n_chunks: int | None = None,
-                 K: int = 1):
+                 K: int = 1, beta_posts=(), draw_dim: int = power_sims.DRAW_DIM):
     """Yield (path slice, dict) per seed chunk, as in dgp.simulate_indicators with power_sims' settings.
 
-    dict: Y [m, n, 2], sig/rho (pre-break filter, i.e. forecast inputs), sig_true/rho_true (DGP)."""
+    dict: Y [m, n, 2], sig/rho (pre-break filter, i.e. forecast inputs), sig_true/rho_true (DGP) and, for each
+    bp in beta_posts, sig_mo[bp]/rho_mo[bp] (model oracle's filter with post-break parameters bp)."""
     p = params(t_star, beta_post, K)
     children = np.random.SeedSequence(seed).spawn(-(-M // chunk))
     for c, ss in enumerate(children[:n_chunks]):
         m = min(chunk, M - c * chunk)
-        Y, S, R, St, Rt = dgp.simulate_and_filter(m, p, np.random.default_rng(ss), draw_dim=power_sims.DRAW_DIM,
-                                                  return_true=True)
-        yield slice(c * chunk, c * chunk + m), dict(Y=Y[..., :2], sig=S[..., :2], rho=R[..., 0],
-                                                     sig_true=St[..., :2], rho_true=Rt[..., 0])
+        Y, S, R, St, Rt, *alt = dgp.simulate_and_filter(m, p, np.random.default_rng(ss), draw_dim=draw_dim,
+                                                        return_true=True,
+                                                        alt_filters=[model_params(bp) for bp in beta_posts])
+        tr = dict(Y=Y[..., :2], sig=S[..., :2], rho=R[..., 0], sig_true=St[..., :2], rho_true=Rt[..., 0])
+        if beta_posts:
+            tr["sig_mo"] = {bp: a[0][..., :2] for bp, a in zip(beta_posts, alt[0])}
+            tr["rho_mo"] = {bp: a[1][..., 0] for bp, a in zip(beta_posts, alt[0])}
+        yield slice(c * chunk, c * chunk + m), tr
 
 
 def forecasts(tr: dict, level: float, nu: float) -> tuple[np.ndarray, np.ndarray]:
@@ -89,17 +103,27 @@ def indicators(tr: dict, var, covar) -> tuple[np.ndarray, np.ndarray]:
     return iv.astype(np.int8), ic.astype(np.int8)[:, None, :]
 
 
-def oracle_q(tr: dict, var, covar, nu: float, block: int = 100) -> np.ndarray:
-    """q_t [m, n, 3] in blocks of paths (quadrature arrays [block, n, 64])."""
+def _q(var, covar, sig, rho, nu: float, block: int) -> np.ndarray:
     s = np.sqrt((nu - 2) / nu)
-    a = var / (tr["sig_true"][..., 0] * s)
-    b = covar / (tr["sig_true"][..., 1] * s)
+    a = var / (sig[..., 0] * s)
+    b = covar / (sig[..., 1] * s)
     out = np.empty(a.shape + (3,))
     for i in range(0, a.shape[0], block):
         sl = slice(i, i + block)
-        out[sl] = band_probs(a[sl], b[sl], tr["rho_true"][sl], nu)
+        out[sl] = band_probs(a[sl], b[sl], rho[sl], nu)
     return out
 
 
+def oracle_q(tr: dict, var, covar, nu: float, block: int = 100) -> np.ndarray:
+    """q_t [m, n, 3] in blocks of paths (quadrature arrays [block, n, 64])."""
+    return _q(var, covar, tr["sig_true"], tr["rho_true"], nu, block)
+
+
+def model_oracle_q(tr: dict, var, covar, beta_post: float, nu: float, block: int = 100) -> np.ndarray:
+    """Model oracle's q_t [m, n, 3]: band probabilities of the post-break model filter (truth_chunks(...,
+    beta_posts=(beta_post,))) against the issued forecasts var, covar. Predictable for every beta_post."""
+    return _q(var, covar, tr["sig_mo"][beta_post], tr["rho_mo"][beta_post], nu, block)
+
+
 __all__ = ["p_null", "joint_sf", "band_probs", "kl", "params", "truth_chunks", "forecasts", "indicators",
-           "oracle_q", "N_NODES"]
+           "oracle_q", "model_params", "model_oracle_q", "N_NODES"]

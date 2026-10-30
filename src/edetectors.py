@@ -54,4 +54,21 @@ def e_sr(Z, q, p, gamma: float = 1e4, windows: dict = WINDOWS, M0=0.0, t0: int =
     return out
 
 
-__all__ = ["categories", "e_values", "e_sr", "WINDOWS"]
+def _in_window(T: int, window: str, t0: int = 0) -> np.ndarray:
+    lo, hi = WINDOWS[window]
+    days = t0 + 1 + np.arange(T)
+    return (days >= lo) & (days <= hi)
+
+
+def window_max(M, window: str) -> np.ndarray:
+    """max of the SR path M [..., T] (days 1..T) over the alarm window; P(alarm) = P(window_max >= gamma)."""
+    return np.where(_in_window(M.shape[-1], window), M, -np.inf).max(-1)
+
+
+def first_alarm(M, gamma: float, window: str) -> np.ndarray:
+    """First 1-based day in the window with M_t >= gamma (inf if none), as e_sr's alarm."""
+    h = (M >= gamma) & _in_window(M.shape[-1], window)
+    return np.where(h.any(-1), 1 + h.argmax(-1), np.inf)
+
+
+__all__ = ["categories", "e_values", "e_sr", "window_max", "first_alarm", "WINDOWS"]
