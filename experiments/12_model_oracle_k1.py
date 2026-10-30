@@ -10,12 +10,18 @@ FRESH null paths (seed 2027, B = 5000), per beta_post and level, for the matched
 days 1..1000. Compared with their Joint detector (saved run lengths) and the state oracle (exp 11 caches) on the
 saved break paths (common random numbers). Checks A, G-K print PASS/FAIL.
 
-Usage: python experiments/12_model_oracle_k1.py --scenario t400_b085 --level 0.95 [--smoke]
+beta_post = 0.70 (the pre-break value) makes the model oracle the forecaster itself (check I): q_t = p, M_t = t,
+so it never alarms at gamma = 10,000 and has no meaningful calibrated threshold; it is reported as trivial.
+
+Usage: python experiments/12_model_oracle_k1.py --scenario t400_b085 --level 0.95 [--smoke]   # one scenario
+       python experiments/12_model_oracle_k1.py --grid [--jobs 3] [--force] [--plot-only]     # exp 11's grid
 """
 import argparse
 import importlib
 import time
+from concurrent.futures import ProcessPoolExecutor
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -29,6 +35,8 @@ N_EXAMPLES = 20
 VERSIONS = {"mo_default": ("matched", None), "mo_cal_matched": ("matched", "matched"),
             "mo_cal_day1": ("day1", "day1")}            # detector: (alarm window, calibrated threshold or default)
 OUT = paths.DERIVED / "edet"
+LEVELS = e11.LEVELS
+MO_BP = (0.75, 0.80, 0.85)                              # beta_post values with a non-trivial model oracle
 
 
 def run_model(t_star, bp_dgp, bps, levels, M, seed, n_chunks, saved=None, gammas=None,
@@ -176,13 +184,16 @@ def analyse(t_star, bp, lv, res, chk, saved, state):
         g = {k: np.median(res[f"G_{k}"]) for k in ("relX", "relY", "rho")}
         rows.append(("G", "median |sig~ - sig_true|/sig_true (X; Y), |rho~ - rho| days t*+100..n (< 1e-3)",
                      f"{g['relX']:.1e}; {g['relY']:.1e}; {g['rho']:.1e}", max(g.values()) < 1e-3))
-    rows.append(("I", "beta_post = 0.70: filter == forecaster (exact); max |q_t - p| (< 1e-8)",
-                 f"{chk['I_equal']}; {chk['I_maxdev']:.1e}", chk["I_equal"] and chk["I_maxdev"] < 1e-8))
-    mo, st = s.loc["mo_default"], s.loc["state_matched"]
-    rows += [("K", "model(default) rejection <= state oracle (matched)",
-              f"{mo.rejection:.4f} vs {st.rejection:.4f}", bool(mo.rejection <= st.rejection)),
-             ("K", "model(default) median delay >= state oracle (matched)",
-              f"{mo.delay_median:.0f} vs {st.delay_median:.0f}", bool(mo.delay_median >= st.delay_median))]
+    if "I_equal" in chk:
+        rows.append(("I", "beta_post = 0.70: filter == forecaster (exact); max |q_t - p| (< 1e-8)",
+                     f"{chk['I_equal']}; {chk['I_maxdev']:.1e}", chk["I_equal"] and chk["I_maxdev"] < 1e-8))
+    if e11.is_break(t_star, bp):
+        mo, st = s.loc["mo_default"], s.loc["state_matched"]
+        rows += [("K", "model(default) rejection <= state oracle (matched)",
+                  f"{mo.rejection:.4f} vs {st.rejection:.4f}", bool(mo.rejection <= st.rejection)),
+                 ("K", "model(default) median delay >= state oracle (matched)",
+                  f"{mo.delay_median:.0f} vs {st.delay_median:.0f}",
+                  bool(not np.isfinite(st.delay_median) or mo.delay_median >= st.delay_median))]
     checks = pd.DataFrame([dict(key, check=c, what=w, value=v, result="PASS" if ok else "FAIL")
                            for c, w, v, ok in rows])
     return tab, tests, checks, pay
@@ -248,6 +259,167 @@ def single(args):
     print(f"\nwrote {stem.name}_*.csv, edet/thresholds_model_oracle{tag}.csv; total {time.time() - t_all:.0f}s")
 
 
+# --------------------------------------------------------------------------- grid
+def load_state(t, bp, lv, M, seed):
+    with np.load(e11.cache_path(t, bp, lv, M, seed)) as z:
+        return {k: z[k] for k in ("alarm_matched", "alarm_day1")}
+
+
+def job_path(t, bp_dgp, bp, lv, M, seed):
+    return OUT / f"mo_{e11.scenario_name(t, bp_dgp)}_bp{bp:g}_a{lv:g}_M{M}_s{seed}.npz"
+
+
+def _calib_job(bp):
+    calibrate([bp], LEVELS, CAL_B, CAL_SEED, None)
+
+
+def _scenario_job(args):
+    """Model oracle on the saved paths of (t, bp_dgp) for each bp in bps and both levels; per-path cache."""
+    t, bp_dgp, bps, gammas, M, seed, force = args
+    if not force and all(job_path(t, bp_dgp, bp, lv, M, seed).exists() for bp in bps for lv in LEVELS):
+        return
+    saved = {lv: e11.load_saved(t, bp_dgp, lv, M, seed) for lv in LEVELS}
+    out = run_model(t, bp_dgp, bps, LEVELS, M, seed, None, saved, gammas, check_I=e11.is_break(t, bp_dgp))
+    for (bp, lv), (res, chk, ex) in out.items():
+        np.savez_compressed(job_path(t, bp_dgp, bp, lv, M, seed), **res, **{f"chk_{k}": v for k, v in chk.items()},
+                            **{f"ex_{k}": v for k, v in ex.items()})
+
+
+def load_job(t, bp_dgp, bp, lv, M, seed):
+    with np.load(job_path(t, bp_dgp, bp, lv, M, seed)) as z:
+        return ({k: z[k] for k in z.files if not k.startswith(("chk_", "ex_"))},
+                {k[4:]: z[k].item() for k in z.files if k.startswith("chk_")})
+
+
+COLS = {"theirs": "grey", "state_matched": "#2a78d6", "mo_cal_matched": "#eb6834"}
+LABELS = {"theirs": "theirs (Joint)", "state_matched": "state oracle (knows t*)",
+          "mo_cal_matched": "model oracle (knows β_post), calibrated"}
+
+
+def _plot(tab, path, kind):
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), sharey=True)
+    for i, lv in enumerate(LEVELS):
+        for j in range(2):
+            ax = axes[i, j]
+            g, x, title, xlabel = e11._panels(axes, tab, lv, j)
+            if kind == "delay":
+                g = g[[e11.is_break(t, b) for t, b in zip(g.t_star, g.beta_post)]]
+            for det, dx in (("theirs", 0), ("state_matched", -1), ("mo_cal_matched", 1)):
+                o = g[g.detector == det]
+                off, col = dx * (8 if j == 0 else 0.004), COLS[det]
+                if kind == "power":
+                    y, yerr, lab = o.rejection, 2 * o.se, f"{LABELS[det]} ± 2 SE"
+                else:
+                    y = o.delay_median
+                    yerr, lab = np.vstack([y - o.delay_q1, o.delay_q3 - y]), f"{LABELS[det]}: median, IQR"
+                if det == "theirs":
+                    ax.plot(o[x], y, "-o", color=col, lw=1.5, ms=3, label=LABELS[det])
+                else:
+                    ax.errorbar(o[x] + off, y, yerr=yerr, fmt="o", mfc="white", mec=col, ecolor=col, ms=5,
+                                capsize=2, lw=1, label=lab)
+            if kind == "power":
+                ax.axhline(IOTA, color="grey", ls="--", lw=0.8, label="nominal size 10%")
+            ax.set_title(f"{title}, α = β = {lv}", fontsize=9)
+            ax.set_xlabel(xlabel)
+        axes[i, 0].set_ylabel("rejection rate by day 1000" if kind == "power" else "delay (alarm day − t*)")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False, fontsize=9)
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def grid(args):
+    stem = paths.DERIVED / f"exp12_grid_M{args.M}_s{args.seed}"
+    names = ("summary", "tests", "checks", "prebreak", "size", "thresholds", "null", "logbet")
+    if not args.plot_only:
+        t0 = time.time()
+        OUT.mkdir(parents=True, exist_ok=True)
+        with ProcessPoolExecutor(args.jobs) as ex:
+            list(ex.map(_calib_job, MO_BP))
+        cal = {(bp, lv): dict(np.load(calib_path(bp, lv, CAL_B, CAL_SEED, ""))) for bp in MO_BP for lv in LEVELS}
+        thr = thresholds(cal, CAL_B, CAL_SEED)
+        thr.to_csv(OUT / "thresholds_model_oracle.csv", index=False)
+        gammas = {(r.beta_post, r.level, r.window): r.gamma_cal for r in thr.itertuples()}
+        print(f"calibration ready in {time.time() - t0:.0f}s", flush=True)
+        jobs = [(t, bp, (bp,)) for t, bp in e11.GRID if e11.is_break(t, bp)] + [(N, 0.85, MO_BP)]
+        with ProcessPoolExecutor(args.jobs) as ex:
+            list(ex.map(_scenario_job, [(t, b, bps, gammas, args.M, args.seed, args.force) for t, b, bps in jobs]))
+        print(f"model oracle runs ready in {time.time() - t0:.0f}s", flush=True)
+
+        h_tab, logbet = null_stats(cal)
+        j_res = {(bp, lv): load_job(N, 0.85, bp, lv, args.M, args.seed) + ({},) for bp in MO_BP for lv in LEVELS}
+        size = size_table(j_res, thr, args.M)
+        parts, triv = [], []
+        for t, bp in e11.GRID:
+            for lv in LEVELS:
+                saved, state = e11.load_saved(t, bp, lv, args.M, args.seed), load_state(t, bp, lv, args.M, args.seed)
+                if np.isclose(bp, BETA_PRE):                    # trivial model oracle: theirs and state oracle only
+                    th = M_WIN - 1 + saved["rl_covar"][:args.M, -1]
+                    key = dict(scenario=e11.scenario_name(t, bp), t_star=t, beta_post=bp, level=lv)
+                    triv += [dict(key, detector=k, **e11.summarise(v, t, args.M)) for k, v in
+                             (("theirs", th), ("state_matched", state["alarm_matched"]),
+                              ("state_day1", state["alarm_day1"]))]
+                    continue
+                res, chk = load_job(t, bp if t < N else 0.85, bp, lv, args.M, args.seed)
+                parts.append(analyse(t, bp, lv, res, chk, saved, state))
+        tab, tests, checks, pay = (pd.concat([p[i] for p in parts], ignore_index=True) for i in range(4))
+        tab = pd.concat([tab, pd.DataFrame(triv)], ignore_index=True)
+        gl = []
+        for (bp, lv), h in h_tab.groupby(["beta_post", "level"]):
+            gl.append(dict(scenario="null", t_star=N, beta_post=bp, level=lv, check="H(E)",
+                           what="null: max |z| of mean E_t - 1 (< 4)", value=f"{h.z_E.abs().max():.2f}",
+                           result="PASS" if (h.z_E.abs() < 4).all() else "FAIL"))
+            gl.append(dict(scenario="null", t_star=N, beta_post=bp, level=lv, check="H(M)",
+                           what="null: max |z| of mean M_t - t (< 4; heavy-tailed)", value=f"{h.z_M.abs().max():.2f}",
+                           result="PASS" if (h.z_M.abs() < 4).all() else "FAIL"))
+        for r in size.itertuples():
+            gl.append(dict(scenario="t1000_b085", t_star=N, beta_post=r.beta_post, level=r.level, check="J",
+                           what=f"size {r.detector} (calibrated ~ 10%, default < 10%)", value=f"{r.size:.3f}",
+                           result=r.result))
+        checks = pd.concat([checks, pd.DataFrame(gl)], ignore_index=True)
+        for name, df in zip(names, (tab, tests, checks, pay, size, thr, h_tab, logbet)):
+            df.to_csv(f"{stem}_{name}.csv", index=False)
+    tab, tests, checks, pay, size, thr, h_tab, logbet = (pd.read_csv(f"{stem}_{n}.csv") for n in names)
+
+    f = lambda v: f"{v:.3f}"
+    idx = ["level", "t_star", "beta_post"]
+    dets = ["theirs", "state_matched", "mo_default", "mo_cal_matched", "mo_cal_day1"]
+    with pd.option_context("display.width", 250, "display.max_rows", 400, "display.max_columns", 40):
+        print("\n=== thresholds vs gamma = n/iota = 10,000 ===")
+        print(thr[["beta_post", "level", "window", "gamma_cal", "gamma_cal_se", "default_over_cal",
+                   "size_default_calset"]].to_string(index=False, float_format=lambda v: f"{v:.4g}"))
+        print("\n=== size on the saved t* = 1000 paths (CHECK J) ===")
+        print(size.pivot_table(index=["level", "beta_post"], columns="detector", values="size").to_string(float_format=f))
+        print("\n=== rejection rate by day 1000 ===")
+        print(tab.pivot_table(index=idx, columns="detector", values="rejection")[dets].to_string(float_format=f))
+        print("\n=== detected after t* (share) ===")
+        print(tab.pivot_table(index=idx, columns="detector", values="share_detected")[dets].to_string(float_format=f))
+        print("\n=== pre-break alarm share ===")
+        print(tab.pivot_table(index=idx, columns="detector", values="prebreak_share")[dets].to_string(float_format=f))
+        print("\n=== delays (alarm day - t*, alarms after t*): median [IQR] ===")
+        d = tab[[e11.is_break(t, b) for t, b in zip(tab.t_star, tab.beta_post)]].assign(
+            delay=lambda x: x.apply(lambda r: f"{r.delay_median:.0f} [{r.delay_q1:.0f}, {r.delay_q3:.0f}]", 1))
+        print(d.pivot_table(index=idx, columns="detector", values="delay", aggfunc="first")[dets].to_string())
+        print("\n=== paired delay difference vs theirs (median, bootstrap 95% CI) and McNemar p ===")
+        tt = tests.assign(diff=lambda x: x.apply(
+            lambda r: f"{r.delay_diff_median:.0f} ({r.ci_median_lo:.0f}, {r.ci_median_hi:.0f}); p={r.mcnemar_p:.2g}", 1))
+        print(tt.pivot_table(index=idx, columns="detector", values="diff", aggfunc="first").to_string())
+        print("\n=== what the model oracle pays before the break ===")
+        print(pay[idx + ["mean_logwealth_at_tstar", "se", "mean_minus_cum_KL_p_q", "mean_daily_KL_p_q",
+                         "median_M_tstar", "state_oracle_M_tstar"]].to_string(index=False, float_format=f))
+        print("\n=== null daily log-bet (calibration paths) ===")
+        print(logbet.to_string(index=False, float_format=lambda v: f"{v:.5f}"))
+        bad = checks[checks.result == "FAIL"]
+        print(f"\n=== checks: {len(checks) - len(bad)}/{len(checks)} PASS ===")
+        if len(bad):
+            print(bad[idx + ["check", "what", "value"]].to_string(index=False))
+    paths.ensure_dirs()
+    _plot(tab, paths.FIGURES / "exp12_power.png", "power")
+    _plot(tab, paths.FIGURES / "exp12_delays.png", "delay")
+    print(f"\nwrote {stem.name}_*.csv, figures/exp12_power.png, exp12_delays.png")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", default="t400_b085")
@@ -255,7 +427,12 @@ def main():
     ap.add_argument("--M", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--smoke", action="store_true", help="first seed chunk only (500 paths), B = 500")
-    single(ap.parse_args())
+    ap.add_argument("--grid", action="store_true", help="exp 11's grid, both levels")
+    ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--plot-only", action="store_true")
+    args = ap.parse_args()
+    grid(args) if args.grid else single(args)
 
 
 if __name__ == "__main__":
