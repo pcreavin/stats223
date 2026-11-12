@@ -46,6 +46,37 @@ def test_break_index(break_in_X):
     np.testing.assert_array_equal(S0[:, :t_star + 1], S1[:, :t_star + 1])
 
 
+# sha256 of simulate_and_filter output, recorded from the code before alpha_post/omega_post/dcc_break existed
+GOLDEN = {False: "f54a7cdf1ae303f3fc0e23c39e2eaa3a6a84ff8e36e5cf6f9ed1e231fbbf27a8",
+          True: "753201976d6d4343ee5b318635f1ee62e6701a8cc29edf3d153ed119771aa0ba"}
+
+
+def _sha(out):
+    import hashlib
+    return hashlib.sha256(b"".join(np.ascontiguousarray(a).tobytes() for a in out)).hexdigest()
+
+
+@pytest.mark.parametrize("break_in_X", [False, True])
+def test_default_params_bit_identical(break_in_X):
+    p = dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X)
+    assert p == dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X, alpha_post=None,
+                              omega_post=None, dcc_break=True)
+    assert _sha(dgp.simulate_and_filter(3, p, np.random.default_rng(1))) == GOLDEN[break_in_X]
+
+
+def test_alpha_break_pre_identical_post_changed():
+    t_star = 150
+    null = dgp.DGPParams(K=1, t_break=SMALL["n"], **SMALL)
+    brk = dgp.DGPParams(K=1, t_break=t_star, break_in_X=True, alpha_post=0.3, beta_post=0.5, omega_post=0.15,
+                        dcc_break=False, **SMALL)
+    assert brk.garch_post == (0.15, 0.3, 0.5) and brk.dcc_post == brk.dcc_pre
+    Y0, S0, R0 = dgp.simulate_and_filter(3, null, np.random.default_rng(7))
+    Y1, S1, R1 = dgp.simulate_and_filter(3, brk, np.random.default_rng(7))
+    np.testing.assert_array_equal(Y0[:, :t_star], Y1[:, :t_star])
+    np.testing.assert_array_equal(S0[:, :t_star + 1], S1[:, :t_star + 1])
+    assert not np.allclose(Y0[:, t_star], Y1[:, t_star])        # both series break (break_in_X)
+
+
 def test_k_subset_exact_with_shared_draws():
     big = dgp.DGPParams(K=10, **SMALL)
     small = dgp.DGPParams(K=2, **SMALL)

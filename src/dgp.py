@@ -36,14 +36,19 @@ class DGPParams:
     garch_pre: tuple = (0.1, 0.1, 0.7)
     dcc_pre: tuple = (0.1, 0.7)
     n_trans: int = 100
+    alpha_post: float | None = None   # post-break GARCH alpha (None: alpha_pre)
+    omega_post: float | None = None   # post-break GARCH omega (None: omega_pre)
+    dcc_break: bool = True            # False: DCC keeps dcc_pre after the break
 
     @property
     def garch_post(self):
-        return (self.garch_pre[0], self.garch_pre[1], self.beta_post)
+        w = self.garch_pre[0] if self.omega_post is None else self.omega_post
+        a = self.garch_pre[1] if self.alpha_post is None else self.alpha_post
+        return (w, a, self.beta_post)
 
     @property
     def dcc_post(self):
-        return (self.dcc_pre[0], self.beta_post)
+        return (self.dcc_pre[0], self.beta_post) if self.dcc_break else self.dcc_pre
 
 
 def _qbar(d: int, rho: float) -> np.ndarray:
