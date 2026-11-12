@@ -13,7 +13,14 @@ Milestone 1 stages (this file):
          P(miss | miss yesterday) / P(miss) for VaR and joint misses, checks D0-D6 -> exp14_diagnostics.csv,
          exp14_m1_checks.csv
 
-Usage: python experiments/14_clustering_break.py [--stage tune|sims|diag|m1] [--smoke]
+Milestone 2 stages:
+  thresholds  mixture gamma_hat (Sahil's ecalibrate, B = 20,000, seed 11, day 1); Algorithm 1 thresholds for
+              a = 1 / 0 (and a = 0.5 as a reference) with experiment 01's B and seeds; null size on Milestone B paths
+  sweep       per-path alarm days (data/derived/exp14_alarms/), summary and paired tables, checks T1-T5
+  plot        figures/exp14_power.png: power after the break vs clustering ratio (VaR row, joint row)
+Power after the break is P(t* < tau <= 1000); in paired statistics a pre-break alarm is a failure to detect.
+
+Usage: python experiments/14_clustering_break.py [--stage tune|sims|diag|m1|thresholds|sweep|plot|m2] [--smoke]
 """
 from __future__ import annotations
 
@@ -283,9 +290,307 @@ def report(d, ck, smoke):
         print("NOTE: clustering is weak at α + β = 0.8 (max VaR ratio < 1.3); propose trying α + β = 0.9.")
 
 
+# =========================================================================== Milestone 2
+M_WIN, IOTA, CV_B, CV_SEED0, CV_ALPHAS = 250, 0.1, 5000, 2026, (0.75, 0.9, 0.95)    # as experiments/01
+A_OURS = (1.0, 0.0, 0.5)                      # a = 0.5 ours: pipeline reference only (headline uses theirs stored)
+DETS = ("mixture", "theirs_a0.5", "theirs_a1", "theirs_a0")
+LABEL = {"mixture": "rate mixture (12 bets, day 1)", "theirs_a0.5": "theirs, a = 0.5 (UC + Gini)",
+         "theirs_a1": "theirs, a = 1 (UC only)", "theirs_a0": "theirs, a = 0 (Gini only)"}
+STYLE = {"mixture": dict(color="#2a78d6", marker="s"), "theirs_a0.5": dict(color="#eb6834", marker="o"),
+         "theirs_a1": dict(color="#1baf7a", marker="^"), "theirs_a0": dict(color="#eda100", marker="D")}
+GAMMA_REF, GAMMA_REF_SE = 6046.0, 119.0       # Sahil's day-1 gamma_hat at 0.95 (EXTENSION2_RESULTS.md)
+FOOTNOTE = "t* = 0: theirs cannot alarm before day 250, so delays are not like-for-like"
+SMOKE2 = dict(cv_B=500, cal_B=2000, null_M=300)
+
+
+def cv_path(smoke):
+    return paths.DERIVED / f"exp14_cv{tag(smoke)}.csv"
+
+
+def our_cv(smoke: bool, force: bool = False) -> pd.DataFrame:
+    """Algorithm 1 CoVaR rows (K = 1) for a in A_OURS, same B and seeds as experiment 01; cached."""
+    f = cv_path(smoke)
+    if f.exists() and not force:
+        return pd.read_csv(f)
+    from src import critical_values as CV
+    B = SMOKE2["cv_B"] if smoke else CV_B
+    rows = []
+    for a in A_OURS:
+        for lv in LEVELS:
+            t0 = time.time()
+            df, sv, sc = CV.critical_values(M_WIN, N, [1], lv, lv, B, IOTA, a=a, seed=CV_SEED0 + CV_ALPHAS.index(lv),
+                                            return_sups=True)
+            th = CV.select_thresholds(sv, sc, 1, IOTA)
+            r = df[df.SysRisk == "CoVaR"].iloc[0].to_dict()
+            r.update(a=a, size_alg1=th["size"], nu=th["nu"], seed=CV_SEED0 + CV_ALPHAS.index(lv),
+                     sup_var_ties=float(np.mean(sv == th["c_VaR"])), sup_covar_ties=float(np.mean(sc == th["c_SysRisk"])))
+            rows.append(r)
+            print(f"  CV a = {a:g}, level {lv}: c_VaR {r['c_VaR']:.3f}, c_SysRisk {r['c_SysRisk']:.3f}, "
+                  f"Alg. 1 size {th['size']:.4f} [{time.time() - t0:.0f}s]", flush=True)
+    out = pd.DataFrame(rows)
+    out.to_csv(f, index=False)
+    return out
+
+
+def mixture_gammas(smoke: bool) -> dict:
+    from src import ecalibrate as ec
+    B = SMOKE2["cal_B"] if smoke else ec.CAL_B
+    cal = ec.calibrate(names=("rate",), levels=LEVELS, B=B, seed=ec.CAL_SEED)
+    r = cal[(cal.detector == "rate") & (cal.window == "day1")]
+    return {float(x.level): (float(x.gamma_hat), float(x.se)) for x in r.itertuples()}
+
+
+def their_rows(cvo: pd.DataFrame, lv: float) -> dict:
+    from src import data
+    rows = {"theirs_a0.5": (null_sims.cv_rows(data.load_crit_values(), K, lv)[0], 0.5)}
+    for a, key in ((1.0, "theirs_a1"), (0.0, "theirs_a0"), (0.5, "ours_a0.5")):
+        rows[key] = (cvo[np.isclose(cvo.a, a) & np.isclose(cvo.alpha, lv)].iloc[0], a)
+    return rows
+
+
+def detector_days(I_VaR, I_CoVaR, lv, gamma, rows, keys) -> dict:
+    """First alarm day [M] (1-based, inf = none by day N) per detector. I_CoVaR: [M, 1, N]."""
+    from src import edetectors as ed, monitoring
+    out = {}
+    if "mixture" in keys:
+        Z = ed.categories(I_VaR, I_CoVaR[:, 0])
+        path = ed.learned_path("rate", Z, oracle.p_null(lv))
+        out["mixture"] = ed.alarms(path, gamma, {"day1": (1, N)})["day1"]
+    for key in keys:
+        if key == "mixture":
+            continue
+        row, a = rows[key]
+        j = [monitoring.monitor_covar(I_VaR[s:s + 1000], I_CoVaR[s:s + 1000], row, M_WIN, a=a).joint
+             for s in range(0, I_VaR.shape[0], 1000)]
+        out[key] = M_WIN - 1 + np.concatenate(j)
+    return out
+
+
+def null_ind(lv, smoke):
+    a, _ = sims_io.load_sim(null_sims.name(K, lv, 5000, SEED))
+    m = SMOKE2["null_M"] if smoke else None
+    return a["I_VaR"][:m], a["I_CoVaR"][:m]
+
+
+def thresholds(smoke: bool):
+    cvo = our_cv(smoke)
+    gam = mixture_gammas(smoke)
+    rows, out = [], []
+    for lv in LEVELS:
+        I_VaR, I_CoVaR = null_ind(lv, smoke)
+        days = detector_days(I_VaR, I_CoVaR, lv, gam[lv][0], their_rows(cvo, lv),
+                             DETS + ("ours_a0.5",))
+        Mn = I_VaR.shape[0]
+        for det, d in days.items():
+            s = float(np.isfinite(d).mean())
+            se = np.sqrt(IOTA * (1 - IOTA) / Mn)
+            rows.append(dict(level=lv, detector=det, size=s, se_nominal=se, M=Mn,
+                             gamma=gam[lv][0] if det == "mixture" else np.nan))
+            ref = " (reference)" if det == "ours_a0.5" else ""
+            out.append(("T2", f"null size within 3 SE of 10% on Milestone B paths: {det}{ref}, level {lv}",
+                        f"{s:.4f} (3 SE = {3 * se:.4f})", abs(s - IOTA) <= 3 * se))
+    g95, se95 = gam[0.95]
+    out.insert(0, ("T1", "mixture gamma_hat (0.95, day 1) reproduces 6,046 within 3 x 119",
+                   f"{g95:.1f} ± {se95:.1f} (0.90: {gam[0.9][0]:.1f} ± {gam[0.9][1]:.1f})",
+                   abs(g95 - GAMMA_REF) <= 3 * GAMMA_REF_SE))
+    sz = pd.DataFrame(rows)
+    sz.to_csv(paths.DERIVED / f"exp14_size{tag(smoke)}.csv", index=False)
+    pd.DataFrame(out, columns=["id", "check", "value", "pass"]).to_csv(
+        paths.DERIVED / f"exp14_m2_thr_checks{tag(smoke)}.csv", index=False)
+    print("\n=== Algorithm 1 thresholds (ours, K = 1) ===")
+    print(cvo[["a", "alpha", "c_VaR", "c_SysRisk", "nu", "size_alg1", "sup_var_ties", "sup_covar_ties"]]
+          .to_string(index=False, float_format=lambda x: f"{x:.4g}"))
+    print(f"\nmixture gamma_hat (day 1): " + ", ".join(f"{lv}: {g:.1f} ± {s:.1f}" for lv, (g, s) in gam.items()))
+    print("\n=== Null size (Milestone B null paths) ===")
+    print(sz.pivot(index="detector", columns="level", values="size").to_string(float_format=lambda x: f"{x:.4f}"))
+    return out
+
+
+# --------------------------------------------------------------------------- sweep
+def scenarios(smoke):
+    om = load_omega(smoke)
+    out = [dict(level=lv, alpha_post=0.10, omega_post=0.1, t_star=None, name=f"null_a{lv:g}") for lv in LEVELS]
+    for r in om.itertuples():
+        for t in T_STARS:
+            out.append(dict(level=r.level, alpha_post=r.alpha_post, omega_post=r.omega_post, t_star=t,
+                            name=f"a{r.level:g}_ap{r.alpha_post:g}_t{t}"))
+    return out
+
+
+def alarm_dir(smoke):
+    return paths.DERIVED / f"exp14_alarms{tag(smoke)}"
+
+
+def summarise(d, t_star, Mn):
+    t = -1 if t_star is None else t_star                       # null: every alarm is false
+    fin = np.isfinite(d)
+    fa, pw = fin & (d <= t), fin & (d > t)
+    dl = d[pw] - max(t, 0)
+    se = lambda x: np.sqrt(x * (1 - x) / Mn)
+    q = np.percentile(dl, [25, 50, 75]) if dl.size else (np.nan,) * 3
+    return dict(rejection=fin.mean(), rejection_se=se(fin.mean()),
+                false_alarm=fa.mean() if t_star else np.nan, false_alarm_se=se(fa.mean()) if t_star else np.nan,
+                power_after=pw.mean() if t_star is not None else np.nan,
+                power_after_se=se(pw.mean()) if t_star is not None else np.nan,
+                no_alarm=(~fin).mean(), fa_all=fa.mean(), pw_all=pw.mean(), n_detect=int(pw.sum()), delay_q1=q[0], delay_median=q[1], delay_q3=q[2])
+
+
+def paired(d_mix, d_th, t_star):
+    from src import evaluation as ev
+    det = lambda d: np.where(np.isfinite(d) & (d > t_star), d, np.inf)      # pre-break alarm = failure to detect
+    m, th = det(d_mix), det(d_th)
+    either = np.isfinite(m) | np.isfinite(th)
+    n = int(either.sum())
+    mf, tf, tie = int((m < th).sum()), int((th < m).sum()), int((np.isfinite(m) & (m == th)).sum())
+    b, c, p = ev.mcnemar(np.isfinite(th), np.isfinite(m))
+    pd_ = ev.paired_delay(th, m, t_star)
+    return dict(n_either=n, mixture_first=mf / n if n else np.nan, theirs_first=tf / n if n else np.nan,
+                tie=tie / n if n else np.nan, theirs_only=b, mixture_only=c, mcnemar_p=p, n_pairs=pd_["n_pairs"],
+                delay_diff_median=pd_["diff_median"], delay_diff_ci_lo=pd_["ci_median"][0],
+                delay_diff_ci_hi=pd_["ci_median"][1])
+
+
+def sweep(smoke: bool):
+    cvo, gam = our_cv(smoke), mixture_gammas(smoke)
+    m = SMOKE["M"] if smoke else M
+    om, dg = load_omega(smoke), pd.read_csv(paths.DERIVED / f"exp14_diagnostics{tag(smoke)}.csv")
+    adir = alarm_dir(smoke)
+    adir.mkdir(parents=True, exist_ok=True)
+    rows, prs, out = [], [], []
+    for sc in scenarios(smoke):
+        lv, t = sc["level"], sc["t_star"]
+        t0 = time.time()
+        if t is None:
+            I_VaR, I_CoVaR = null_ind(lv, smoke)
+            lr = dg[(dg.scenario != "break 2") & np.isclose(dg.level, lv)].iloc[0]
+            x = dict(var_ratio_long=lr.var_ratio, var_ratio_long_se=lr.var_ratio_se, joint_ratio_long=lr.joint_ratio,
+                     joint_ratio_long_se=lr.joint_ratio_se)
+        else:
+            a, _ = sims_io.load_sim(sim_name(lv, sc["alpha_post"], sc["omega_post"], t, m, smoke))
+            I_VaR, I_CoVaR = a["I_VaR"], a["I_CoVaR"]
+            o = om[np.isclose(om.level, lv) & np.isclose(om.alpha_post, sc["alpha_post"])].iloc[0]
+            x = dict(var_ratio_long=o.var_ratio, var_ratio_long_se=o.var_ratio_se, joint_ratio_long=o.joint_ratio,
+                     joint_ratio_long_se=o.joint_ratio_se)
+            e = dg[(dg.scenario == "break 2") & np.isclose(dg.level, lv) & np.isclose(dg.alpha_post, sc["alpha_post"])
+                   & (dg.t_star == t)].iloc[0]
+            x.update(var_ratio_eval=e.var_ratio, joint_ratio_eval=e.joint_ratio)
+        days = detector_days(I_VaR, I_CoVaR, lv, gam[lv][0], their_rows(cvo, lv), DETS)
+        np.savez_compressed(adir / f"{sc['name']}.npz", **days)
+        Mn = I_VaR.shape[0]
+        key = dict(scenario=sc["name"], level=lv, alpha_post=sc["alpha_post"], omega_post=sc["omega_post"],
+                   t_star=t if t is not None else "none", M=Mn, **x)
+        for det in DETS:
+            s = summarise(days[det], t, Mn)
+            rows.append(dict(key, detector=det, **s, footnote=FOOTNOTE if t == 0 else ""))
+            out.append(("T5", f"false alarm + power after + no alarm = 1 ({sc['name']}, {det})",
+                        f"{s['fa_all'] + s['pw_all'] + s['no_alarm']:.6f}",
+                        bool(np.isclose(s["fa_all"] + s["pw_all"] + s["no_alarm"], 1))))
+            if det != "mixture":
+                f = days[det][np.isfinite(days[det])]
+                out.append(("T4", f"theirs alarms no earlier than day 250 ({sc['name']}, {det})",
+                            f"min {f.min():.0f}" if f.size else "no alarms", bool(f.size == 0 or f.min() >= M_WIN)))
+        if t is not None:
+            prs.append(dict(key, **paired(days["mixture"], days["theirs_a0.5"], t),
+                            footnote=FOOTNOTE if t == 0 else ""))
+        print(f"  {sc['name']}: {time.time() - t0:.1f}s", flush=True)
+    files = [adir / f"{sc['name']}.npz" for sc in scenarios(smoke)]
+    ok = all(f.exists() and set(np.load(f).files) == set(DETS) for f in files)
+    out.insert(0, ("T3", "per-path alarm days saved for every scenario x detector",
+                   f"{len(files)} files x {len(DETS)} detectors in {adir.name}/", ok))
+    summ, pair = pd.DataFrame(rows), pd.DataFrame(prs)
+    summ.to_csv(paths.DERIVED / f"exp14_summary{tag(smoke)}.csv", index=False)
+    pair.to_csv(paths.DERIVED / f"exp14_paired{tag(smoke)}.csv", index=False)
+    thr = pd.read_csv(paths.DERIVED / f"exp14_m2_thr_checks{tag(smoke)}.csv")
+    ck = pd.concat([thr, pd.DataFrame(out, columns=["id", "check", "value", "pass"])], ignore_index=True)
+    ck["verdict"] = np.where(ck["pass"].astype(bool), "PASS", "FAIL")
+    ck.to_csv(paths.DERIVED / f"exp14_m2_checks{tag(smoke)}.csv", index=False)
+    report2(summ, pair, ck)
+
+
+def report2(summ, pair, ck):
+    pd.set_option("display.width", 220, "display.max_rows", 300, "display.max_colwidth", 100)
+    b = summ[summ.t_star != "none"].copy()
+    piv = b.pivot_table(index=["level", "t_star", "alpha_post"], columns="detector",
+                        values=["power_after", "delay_median"], aggfunc="first")
+    print("\n=== Power after the break P(t* < τ ≤ 1000) ===")
+    print(piv["power_after"][list(DETS)].to_string(float_format=lambda x: f"{x:.3f}"))
+    print("\n=== Median delay τ − t* (detections after t*) ===")
+    print(piv["delay_median"][list(DETS)].to_string(float_format=lambda x: f"{x:.0f}"))
+    fa = b[b.t_star == 400].pivot_table(index=["level", "alpha_post"], columns="detector", values="false_alarm")
+    print("\n=== False alarms P(τ ≤ t*), t* = 400 ===")
+    print(fa[list(DETS)].to_string(float_format=lambda x: f"{x:.3f}"))
+    nul = summ[summ.t_star == "none"].pivot_table(index="level", columns="detector", values="rejection")
+    print("\n=== Null rejection (no break) ===")
+    print(nul[list(DETS)].to_string(float_format=lambda x: f"{x:.3f}"))
+    print("\n=== Paired vs theirs a = 0.5 (pre-break alarm = failure to detect) ===")
+    print(pair[["level", "t_star", "alpha_post", "n_either", "mixture_first", "theirs_first", "tie", "mixture_only",
+                "theirs_only", "mcnemar_p", "delay_diff_median"]].to_string(index=False, float_format=lambda x: f"{x:.3g}"))
+    print(f"\nNote: {FOOTNOTE}.")
+    bad = ck[ck.verdict == "FAIL"]
+    print(f"\n=== M2 checks: {int((ck.verdict == 'PASS').sum())}/{len(ck)} PASS ===")
+    show = pd.concat([ck[ck.id.isin(["T1", "T2", "T3"])], bad[~bad.id.isin(["T1", "T2", "T3"])]])
+    print(show[["id", "check", "value", "verdict"]].to_string(index=False))
+
+
+# --------------------------------------------------------------------------- figure
+def _style_ax(ax):
+    ax.grid(True, color="#e6e6e3", lw=0.6)
+    ax.set_axisbelow(True)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color("#9a9a96")
+    ax.tick_params(colors="#52514e", labelsize=8)
+
+
+def plot(smoke: bool):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    summ = pd.read_csv(paths.DERIVED / f"exp14_summary{tag(smoke)}.csv")
+    fig, axes = plt.subplots(2, 4, figsize=(15, 7.4), sharey=True)
+    cols = [(lv, t) for lv in LEVELS for t in T_STARS]
+    for i, (xv, xl) in enumerate((("var_ratio_long", "VaR clustering ratio"),
+                                  ("joint_ratio_long", "joint clustering ratio"))):
+        for j, (lv, t) in enumerate(cols):
+            ax = axes[i, j]
+            g = summ[np.isclose(summ.level, lv)]
+            for det in DETS:
+                o = g[(g.detector == det) & (g.t_star == str(t))].sort_values(xv)
+                n0 = g[(g.detector == det) & (g.t_star == "none")]
+                st = STYLE[det]
+                eb = ax.errorbar(o[xv], o.power_after, yerr=2 * o.power_after_se, xerr=2 * o[f"{xv}_se"], lw=2,
+                                 ms=6, color=st["color"], marker=st["marker"], mec="white", mew=1.2, capsize=0,
+                                 elinewidth=0.8, label=LABEL[det])
+                for c in eb[2]:
+                    c.set_alpha(0.45)
+                eb = ax.errorbar(n0[xv], n0.rejection, yerr=2 * n0.rejection_se, xerr=2 * n0[f"{xv}_se"], ls="none",
+                                 marker=st["marker"], ms=6, mfc="white", mec=st["color"], mew=1.5, color=st["color"],
+                                 elinewidth=0.8, capsize=0)
+                for c in eb[2]:
+                    c.set_alpha(0.45)
+            ax.axhline(IOTA, color="#9a9a96", ls=":", lw=1)
+            ax.set_ylim(0, 0.4)
+            ax.set_title(f"α = β = {lv}, t* = {t}", fontsize=9, color="#0b0b0b")
+            ax.set_xlabel(xl + " P(miss | miss yesterday) / P(miss)", fontsize=8, color="#52514e")
+            _style_ax(ax)
+        axes[i, 0].set_ylabel("power after the break\nP(t* < τ ≤ 1000)", fontsize=8.5, color="#52514e")
+    h, l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=4, frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 0.03))
+    fig.text(0.5, 0.008, "Hollow markers: no break (null; y = rejection rate, every alarm false). Dotted: 10%. "
+             "Bars: ±2 SE. x from the long tuning paths. " + FOOTNOTE + ".", ha="center", fontsize=7.5,
+             color="#52514e")
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    f = paths.FIGURES / f"exp14_power{tag(smoke)}.png"
+    fig.savefig(f, dpi=140)
+    plt.close(fig)
+    print(f"saved {f}")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", choices=["tune", "sims", "diag", "m1"], default="m1")
+    ap.add_argument("--stage", choices=["tune", "sims", "diag", "m1", "thresholds", "sweep", "plot", "m2"],
+                    default="m1")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
     paths.ensure_dirs()
@@ -298,6 +603,14 @@ def main():
         simulate(args.smoke)
     if args.stage in ("diag", "m1"):
         report(*diag(args.smoke), args.smoke)
+    if args.stage in ("thresholds", "m2"):
+        print("thresholds and null size ...", flush=True)
+        thresholds(args.smoke)
+    if args.stage in ("sweep", "m2"):
+        print("sweep ...", flush=True)
+        sweep(args.smoke)
+    if args.stage in ("plot", "m2"):
+        plot(args.smoke)
     print(f"\ntotal {time.time() - t0:.0f}s")
 
 
