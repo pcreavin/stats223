@@ -7,6 +7,8 @@ replications, so the full (E + n)-day series is never stored. Conventions reprod
   * the coefficient used at time i is the post-break one iff i > n_trans + E + t_break, i.e. the break hits
     out-of-sample day j > t_break; with break_in_X=False only X's GARCH stays at the pre-break values
     (the DCC break still acts on the whole Q, including the X-bank correlations);
+  * rho_post (optional, not in their code): the DGP's DCC target Qbar has off-diagonal rho_post (all pairs) for
+    i > n_trans + E + t_break; the forecast filter keeps Qbar(rho);
   * eps_i = sqrt(nu / chi2_nu) * Z_i, Z_i ~ N(0, (nu-2)/nu * R_i) (mvtnorm::rmvt, one chi2 per day);
   * the forecast filter re-runs GARCH/DCC with the PRE-break parameters from sigma.sq[1,] = rnorm^2,
     eps[1,] = Y[1,]/sqrt(sigma.sq[1,]), Q_1 = Qbar; forecasts for out-of-sample days E+1..E+n are kept.
@@ -39,6 +41,7 @@ class DGPParams:
     alpha_post: float | None = None   # post-break GARCH alpha (None: alpha_pre)
     omega_post: float | None = None   # post-break GARCH omega (None: omega_pre)
     dcc_break: bool = True            # False: DCC keeps dcc_pre after the break
+    rho_post: float | None = None     # post-break off-diagonal of the DGP's Qbar (None: rho); the filter keeps rho
 
     @property
     def garch_post(self):
@@ -76,6 +79,7 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
     T = p.n_trans + p.E + p.n
     i_break = p.n_trans + p.E + p.t_break          # last 1-based time index with pre-break coefficients
     Qbar = _qbar(d, p.rho)
+    Qbar_post = Qbar if p.rho_post is None else _qbar(d, p.rho_post)
     nu, scale = p.nu, np.sqrt((p.nu - 2) / p.nu)
 
     def norm(shape_m):
@@ -100,7 +104,8 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
         g = garch_pre if i <= i_break else garch_post
         a, b = p.dcc_pre if i <= i_break else p.dcc_post
         s2 = g[0] + g[1] * y ** 2 + g[2] * s2
-        Q = (1 - a - b) * Qbar + a * (eps[:, :, None] * eps[:, None, :]) + b * Q
+        Qb = Qbar if i <= i_break else Qbar_post
+        Q = (1 - a - b) * Qb + a * (eps[:, :, None] * eps[:, None, :]) + b * Q
         R = _normalise(Q)
         L = np.linalg.cholesky(R)
         z = scale * np.einsum("mij,mj->mi", L, norm(M))

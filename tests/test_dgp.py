@@ -60,8 +60,53 @@ def _sha(out):
 def test_default_params_bit_identical(break_in_X):
     p = dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X)
     assert p == dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X, alpha_post=None,
-                              omega_post=None, dcc_break=True)
+                              omega_post=None, dcc_break=True, rho_post=None)
     assert _sha(dgp.simulate_and_filter(3, p, np.random.default_rng(1))) == GOLDEN[break_in_X]
+
+
+@pytest.mark.parametrize("break_in_X", [False, True])
+def test_rho_post_none_bit_identical(break_in_X):
+    p = dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X, rho_post=None)
+    assert _sha(dgp.simulate_and_filter(3, p, np.random.default_rng(1))) == GOLDEN[break_in_X]
+
+
+def _contagion(rho_post, t_star=150, **kw):
+    return dgp.DGPParams(K=1, t_break=t_star, beta_post=0.7, dcc_break=False, break_in_X=True, rho_post=rho_post,
+                         **{**SMALL, **kw})
+
+
+def test_rho_post_pre_identical_sector_unchanged():
+    t_star = 150
+    null = dgp.DGPParams(K=1, t_break=SMALL["n"], **SMALL)
+    brk = _contagion(0.9, t_star)
+    assert brk.garch_post == brk.garch_pre and brk.dcc_post == brk.dcc_pre
+    Y0, S0, R0 = dgp.simulate_and_filter(3, null, np.random.default_rng(7))
+    Y1, S1, R1 = dgp.simulate_and_filter(3, brk, np.random.default_rng(7))
+    np.testing.assert_array_equal(Y0[:, :t_star], Y1[:, :t_star])
+    np.testing.assert_array_equal(S0[:, :t_star + 1], S1[:, :t_star + 1])
+    np.testing.assert_array_equal(R0[:, :t_star + 1], R1[:, :t_star + 1])
+    # X's margin does not depend on R (L[0, 0] = 1): sector returns and forecasts identical on every day
+    np.testing.assert_array_equal(Y0[..., 0], Y1[..., 0])
+    np.testing.assert_array_equal(S0[..., 0], S1[..., 0])
+    for lv in (0.9, 0.95):
+        a = dgp.violation_sequences(Y0, S0, R0, 5.0, lv, lv)
+        b = dgp.violation_sequences(Y1, S1, R1, 5.0, lv, lv)
+        np.testing.assert_array_equal(a["I_VaR"], b["I_VaR"])
+    assert not np.allclose(Y0[:, t_star:, 1], Y1[:, t_star:, 1])          # the bank's returns change
+
+
+@pytest.mark.parametrize("rho_post", [0.65, 0.9])
+def test_rho_post_correlation_moves(rho_post):
+    t_star = 100
+    Y, S, R, St, Rt = dgp.simulate_and_filter(200, _contagion(rho_post, t_star), np.random.default_rng(11),
+                                              return_true=True)
+    post = slice(t_star + 50, None)
+    assert Rt[:, post].mean() == pytest.approx(rho_post, abs=0.03)       # true correlation moves to rho_post
+    assert Rt[:, :t_star].mean() == pytest.approx(0.5, abs=0.03)
+    e = Y / St                                                            # realised standardised shocks
+    assert np.corrcoef(e[:, post, 0].ravel(), e[:, post, 1].ravel())[0, 1] == pytest.approx(rho_post, abs=0.03)
+    # the filter (Qbar = 0.5) adapts only partly: forecast correlation rises but stays below the truth
+    assert R[:, :t_star].mean() < R[:, post].mean() < Rt[:, post].mean() - 0.02
 
 
 def test_alpha_break_pre_identical_post_changed():
