@@ -8,7 +8,7 @@ the TRUE pre-break parameters (no estimation step), as in experiments 11-13 (dgp
 Milestone 1 stages (this file):
   tune   omega' by brentq on ~3.9 x 10^6 post-break days (800 paths x 5000 days, t* = 0, first 100 days of each path
          dropped; common random numbers across evaluations; seed 14000 + index) -> exp14_omega.csv
-  sims   evaluation paths, K = 1, M = 2000, seed 2026 (common across alpha_post and t*), t* in {0, 400}
+  sims   evaluation paths, K = 1, M = 2000, seed 2026 (common across alpha_post and t*), t* in {0, 400, 700, 850, 950}
   diag   band frequencies (pre-break, post-break, first 100 post-break days), lag-1 clustering ratios
          P(miss | miss yesterday) / P(miss) for VaR and joint misses, checks D0-D6 -> exp14_diagnostics.csv,
          exp14_m1_checks.csv
@@ -17,10 +17,12 @@ Milestone 2 stages:
   thresholds  mixture gamma_hat (Sahil's ecalibrate, B = 20,000, seed 11, day 1); Algorithm 1 thresholds for
               a = 1 / 0 (and a = 0.5 as a reference) with experiment 01's B and seeds; null size on Milestone B paths
   sweep       per-path alarm days (data/derived/exp14_alarms/), summary and paired tables, checks T1-T5
-  plot        figures/exp14_power.png: power after the break vs clustering ratio (VaR row, joint row)
+  plot        figures/exp14_power.png: power after the break vs clustering ratio (VaR row, joint row; t* = 0, 400);
+              figures/exp14_power_tstar.png: power after the break vs t* (one panel per alpha_post x level)
+  compare     figures/exp14_vs_original.png: this break vs the paper's persistence break on the same shocks
 Power after the break is P(t* < tau <= 1000); in paired statistics a pre-break alarm is a failure to detect.
 
-Usage: python experiments/14_clustering_break.py [--stage tune|sims|diag|m1|thresholds|sweep|plot|m2] [--smoke]
+Usage: python experiments/14_clustering_break.py [--stage tune|sims|diag|m1|thresholds|sweep|plot|m2|compare] [--smoke]
 """
 from __future__ import annotations
 
@@ -39,7 +41,8 @@ N, E, K, M, SEED = 1000, 5001, 1, 2000, 2026
 LEVELS = (0.9, 0.95)
 ALPHA_POST = (0.15, 0.20, 0.30, 0.40)
 PERS = 0.8                                   # alpha + beta, pre and post
-T_STARS = (0, 400)
+T_STARS = (0, 400, 700, 850, 950)
+PLOT_T = (0, 400)                            # columns of the power-vs-clustering figure
 TUNE_PATHS, TUNE_N, TUNE_BURN, TUNE_SEED0, TUNE_TOL = 800, 5000, 100, 14000, 0.0005
 OMEGA_BRACKET = (0.05, 0.6)
 N_BOOT = 400
@@ -167,8 +170,9 @@ def band_ses(Z):
 def diag_row(I_VaR, I_CoV, t_star, lv, **key):
     p = oracle.p_null(lv)
     Z = (I_VaR + I_CoV).astype(np.int8)
-    post, first = slice(t_star, N), slice(t_star, t_star + 100)
-    row = dict(key, level=lv, t_star=t_star, p0=p[0], p1=p[1], p2=p[2])
+    w = min(100, (N - t_star) // 2)                      # startup window (shorter when few post-break days remain)
+    post, first = slice(t_star, N), slice(t_star, t_star + w)
+    row = dict(key, level=lv, t_star=t_star, p0=p[0], p1=p[1], p2=p[2], startup_window=w)
     for nm, sl in (("pre", slice(0, t_star)), ("post", post), ("first100", first)):
         if sl.stop - sl.start <= 0:
             continue
@@ -178,9 +182,9 @@ def diag_row(I_VaR, I_CoV, t_star, lv, **key):
     row.update(var_rate=v["rate"], var_rate_se=v["rate_se"], joint_rate=c["rate"], joint_rate_se=c["rate_se"],
                var_ratio=v["ratio"], var_ratio_se=v["ratio_se"], joint_ratio=c["ratio"],
                joint_ratio_se=c["ratio_se"])
-    # startup-effect test: first 100 post-break days vs the rest of the post-break period (per-path differences)
+    # startup-effect test: first w post-break days vs the rest of the post-break period (per-path differences)
     for j in (1, 2):
-        dlt = (Z[:, first] == j).mean(1) - (Z[:, t_star + 100:] == j).mean(1)
+        dlt = (Z[:, first] == j).mean(1) - (Z[:, t_star + w:] == j).mean(1)
         row[f"startup_b{j}_diff"] = dlt.mean()
         row[f"startup_b{j}_z"] = dlt.mean() / (dlt.std(ddof=1) / np.sqrt(dlt.size))
     # best constant-bet growth from the band-frequency drift: KL(pi || p) ~ sum (pi - p)^2 / (2 p), nats/day
@@ -243,7 +247,7 @@ def diag(smoke: bool):
                     f"{r.joint_rate:.5f} vs {(1 - r.level) ** 2:.4f}, z = {zj:+.2f}; KL drift "
                     f"{r.kl_drift_per_day:.1e} nats/day", "FLAG" if abs(zj) > 3 else True))
         z4 = [getattr(r, f"startup_b{j}_z") for j in (1, 2)]
-        out.append(("D4", f"startup: first 100 post-break days vs rest of post-break, bands 1, 2 within 3 SE ({k})",
+        out.append(("D4", f"startup: first min(100, half) post-break days vs the rest, bands 1, 2 within 3 SE ({k})",
                     f"z = {z4[0]:+.2f}, {z4[1]:+.2f}", max(map(abs, z4)) <= 3))
     for lv in LEVELS:
         for t in T_STARS:
@@ -516,8 +520,9 @@ def report2(summ, pair, ck):
     print(piv["power_after"][list(DETS)].to_string(float_format=lambda x: f"{x:.3f}"))
     print("\n=== Median delay τ − t* (detections after t*) ===")
     print(piv["delay_median"][list(DETS)].to_string(float_format=lambda x: f"{x:.0f}"))
-    fa = b[b.t_star == 400].pivot_table(index=["level", "alpha_post"], columns="detector", values="false_alarm")
-    print("\n=== False alarms P(τ ≤ t*), t* = 400 ===")
+    fa = b[b.t_star != 0].pivot_table(index=["level", "t_star", "alpha_post"], columns="detector",
+                                      values="false_alarm")
+    print("\n=== False alarms P(τ ≤ t*), t* > 0 ===")
     print(fa[list(DETS)].to_string(float_format=lambda x: f"{x:.3f}"))
     nul = summ[summ.t_star == "none"].pivot_table(index="level", columns="detector", values="rejection")
     print("\n=== Null rejection (no break) ===")
@@ -549,7 +554,7 @@ def plot(smoke: bool):
     import matplotlib.pyplot as plt
     summ = pd.read_csv(paths.DERIVED / f"exp14_summary{tag(smoke)}.csv")
     fig, axes = plt.subplots(2, 4, figsize=(15, 7.4), sharey=True)
-    cols = [(lv, t) for lv in LEVELS for t in T_STARS]
+    cols = [(lv, t) for lv in LEVELS for t in PLOT_T]
     for i, (xv, xl) in enumerate((("var_ratio_long", "VaR clustering ratio"),
                                   ("joint_ratio_long", "joint clustering ratio"))):
         for j, (lv, t) in enumerate(cols):
@@ -587,9 +592,164 @@ def plot(smoke: bool):
     print(f"saved {f}")
 
 
+def plot_tstar(smoke: bool):
+    """Power after the break vs t* (cf. the paper's Figure 2, left), one panel per alpha_post x level."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    summ = pd.read_csv(paths.DERIVED / f"exp14_summary{tag(smoke)}.csv")
+    aps = sorted(summ[summ.t_star != "none"].alpha_post.unique())
+    fig, axes = plt.subplots(len(aps), len(LEVELS), figsize=(10, 2.6 * len(aps) + 1.2), sharey=True, squeeze=False)
+    for i, ap in enumerate(aps):
+        for j, lv in enumerate(LEVELS):
+            ax = axes[i, j]
+            g = summ[np.isclose(summ.level, lv)]
+            for det in DETS:
+                st = STYLE[det]
+                o = g[(g.detector == det) & np.isclose(g.alpha_post, ap) & (g.t_star != "none")].copy()
+                o["t"] = o.t_star.astype(int)
+                o = o.sort_values("t")
+                ax.errorbar(o.t, o.power_after, yerr=2 * o.power_after_se, lw=2, ms=6, color=st["color"],
+                            marker=st["marker"], mec="white", mew=1.2, capsize=0, elinewidth=0.8, label=LABEL[det])
+                n0 = g[(g.detector == det) & (g.t_star == "none")]
+                ax.errorbar([N] * len(n0), n0.rejection, yerr=2 * n0.rejection_se, ls="none", marker=st["marker"],
+                            ms=6, mfc="white", mec=st["color"], mew=1.5, color=st["color"], elinewidth=0.8, capsize=0)
+            ax.axhline(IOTA, color="#9a9a96", ls=":", lw=1)
+            ax.axvline(M_WIN, color="#c3c2b7", ls="--", lw=0.8)
+            ax.set_ylim(0, 0.4)
+            ax.set_xlim(-30, N + 30)
+            ax.set_title(f"α_post = {ap:.2f}, α = β = {lv}", fontsize=9, color="#0b0b0b")
+            ax.set_xlabel("break day t*", fontsize=8, color="#52514e")
+            _style_ax(ax)
+        axes[i, 0].set_ylabel("power after the break\nP(t* < τ ≤ 1000)", fontsize=8.5, color="#52514e")
+    h, l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=2, frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 0.025))
+    fig.text(0.5, 0.008, "Hollow markers at t* = 1000: no break (rejection rate, every alarm false). Dotted: 10%. "
+             "Dashed: day 250, the first day theirs can alarm. Bars: ±2 SE.", ha="center", fontsize=7.5,
+             color="#52514e")
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    f = paths.FIGURES / f"exp14_power_tstar{tag(smoke)}.png"
+    fig.savefig(f, dpi=140)
+    plt.close(fig)
+    print(f"saved {f}")
+
+
+# --------------------------------------------------------------------------- original vs clustering break
+CMP_LEVEL, CMP_T, CMP_DAYS, CMP_DRAW_DIM = 0.95, 400, (300, 700), 11     # draw_dim as power_sims (same shocks)
+CMP_COLORS = {"original": "#2a78d6", "clustering": "#eb6834"}
+
+
+def _truth(p, m, seed):
+    """Simulated returns, forecast-filter and true sigma / rho for m paths (first seed chunk, power_sims draws)."""
+    from src import oracle as orc
+    ss = np.random.SeedSequence(seed).spawn(1)[0]
+    Y, S, R, St, Rt = dgp.simulate_and_filter(m, p, np.random.default_rng(ss), draw_dim=CMP_DRAW_DIM,
+                                              return_true=True)
+    tr = dict(Y=Y[..., :2], sig=S[..., :2], rho=R[..., 0], sig_true=St[..., :2], rho_true=Rt[..., 0])
+    var, covar = orc.forecasts(tr, CMP_LEVEL, p.nu)
+    iv, ic = orc.indicators(tr, var, covar)
+    q = orc.oracle_q(tr, var, covar, p.nu)
+    return dict(tr, I_VaR=iv, I_CoVaR=ic[:, 0], pi=q[..., 1] + q[..., 2], pj=q[..., 2])
+
+
+def _lag_ratio(I, ks):
+    I = I.astype(float)
+    p = I.mean()
+    return np.array([(I[:, :-k] * I[:, k:]).sum() / I[:, :-k].sum() / p for k in ks])
+
+
+def compare(smoke: bool):
+    """The paper's persistence break vs this clustering break, on identical random shocks (level 0.95)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    om = load_omega(smoke)
+    o = om[np.isclose(om.level, CMP_LEVEL)].sort_values("alpha_post").iloc[-1]       # strongest alpha_post
+    m_ex, m_ag = (40, 100) if smoke else (200, 500)
+    specs = {"original": lambda t: dgp.DGPParams(K=K, E=E, n=N, t_break=t, beta_post=0.85, break_in_X=True),
+             "clustering": lambda t: params(o.alpha_post, o.omega_post, t)}
+    title = {"original": "Original break (paper): GARCH and DCC β 0.7 → 0.85\n\"entering a crisis\": more risk, "
+                         "for longer",
+             "clustering": f"Clustering break (exp 14): α 0.1 → {o.alpha_post:.1f}, β 0.7 → {PERS - o.alpha_post:.1f}"
+                           f", ω tuned\n\"sharper reactions, same average risk\""}
+    ex = {k: _truth(f(CMP_T), m_ex, SEED) for k, f in specs.items()}
+    ag = {k: _truth(f(0), m_ag, SEED + 1) for k, f in specs.items()}
+    # example path: median number of post-break VaR misses under the clustering break (a typical path, not a pick)
+    cnt = ex["clustering"]["I_VaR"][:, CMP_T:].sum(1)
+    i0 = int(np.argsort(cnt, kind="stable")[len(cnt) // 2])
+    d0, d1 = CMP_DAYS
+    days = np.arange(d0, d1 + 1)
+    sl = slice(d0 - 1, d1)
+    burn = slice(100, N)
+    ks = np.arange(1, 16)
+    pi_all = np.concatenate([ag[k]["pi"][:, burn].ravel() for k in ag])
+    hist_bins = np.linspace(0, np.quantile(pi_all, 0.995) * 100, 50)
+
+    fig, axes = plt.subplots(5, 2, figsize=(12.5, 14), sharey="row")
+    for j, k in enumerate(specs):
+        c, e, a = CMP_COLORS[k], ex[k], ag[k]
+        ax = axes[0, j]
+        ax.plot(days, e["sig_true"][i0, sl, 0], color=c, lw=1.6, label="true volatility σ_X")
+        ax.plot(days, e["sig"][i0, sl, 0], color="#52514e", lw=1.2, ls="--", label="model's forecast σ̂_X")
+        ax.set_title(title[k], fontsize=9.5, color="#0b0b0b")
+        ax = axes[1, j]
+        ax.plot(days, 100 * e["pi"][i0, sl], color=c, lw=1.4)
+        ax.axhline(100 * (1 - CMP_LEVEL), color="#9a9a96", ls=":", lw=1.2)
+        ax = axes[2, j]
+        iv = days[e["I_VaR"][i0, sl] == 1]
+        ij = days[e["I_CoVaR"][i0, sl] == 1]
+        ax.eventplot([iv], lineoffsets=0.4, linelengths=0.5, colors=c, linewidths=1.6)
+        ax.eventplot([ij], lineoffsets=1.0, linelengths=0.5, colors="#0b0b0b", linewidths=1.6)
+        ax.set_yticks([0.4, 1.0], ["VaR miss", "joint miss"])
+        ax.set_ylim(0, 1.75)
+        n_pre = int(e["I_VaR"][i0, d0 - 1:CMP_T].sum())
+        n_post = int(e["I_VaR"][i0, CMP_T:d1].sum())
+        ax.text(0.01, 0.93, f"VaR misses: {n_pre} in the {CMP_T - d0 + 1} days before, {n_post} in the "
+                f"{d1 - CMP_T} days after", transform=ax.transAxes, fontsize=7.5, color="#52514e", va="top",
+                bbox=dict(facecolor="white", edgecolor="none", pad=1.5))
+        for r in range(3):
+            axes[r, j].axvline(CMP_T + 0.5, color="#9a9a96", ls="--", lw=1)
+            axes[r, j].set_xlim(d0, d1)
+        axes[2, j].set_xlabel(f"day (break after day {CMP_T})", fontsize=8, color="#52514e")
+        ax = axes[3, j]
+        pi = 100 * a["pi"][:, burn].ravel()
+        ax.hist(pi, bins=hist_bins, density=True, color=c, alpha=0.85, edgecolor="white", linewidth=0.4)
+        ax.axvline(100 * (1 - CMP_LEVEL), color="#0b0b0b", ls=":", lw=1.4)
+        ax.text(0.98, 0.93, f"mean {pi.mean():.1f}%   SD {pi.std():.1f}%\n(correct model: 5% every day)",
+                transform=ax.transAxes, ha="right", va="top", fontsize=8, color="#0b0b0b")
+        ax.set_xlabel("true probability of a VaR miss on a day, % (all days after the break, "
+                      f"{m_ag} paths)", fontsize=8, color="#52514e")
+        ax = axes[4, j]
+        lr = _lag_ratio(a["I_VaR"][:, burn], ks)
+        ax.plot(ks, lr, color=c, lw=2, marker="o", ms=5, mec="white")
+        ax.axhline(1, color="#9a9a96", ls=":", lw=1.2)
+        rate = a["I_VaR"][:, burn].mean()
+        ax.text(0.98, 0.93, f"VaR miss rate {100 * rate:.1f}% (nominal 5%)\nlag-1 ratio {lr[0]:.2f}",
+                transform=ax.transAxes, ha="right", va="top", fontsize=8, color="#0b0b0b")
+        ax.set_xlabel("days since a VaR miss, k", fontsize=8, color="#52514e")
+        for r in range(5):
+            _style_ax(axes[r, j])
+    axes[0, 0].set_ylabel("volatility of the sector", fontsize=8.5, color="#52514e")
+    axes[1, 0].set_ylabel("true probability of a\nVaR miss that day, %", fontsize=8.5, color="#52514e")
+    axes[3, 0].set_ylabel("density", fontsize=8.5, color="#52514e")
+    axes[4, 0].set_ylabel("P(miss | miss k days ago)\n÷ P(miss)", fontsize=8.5, color="#52514e")
+    h, l = axes[0, 1].get_legend_handles_labels()
+    axes[0, 1].legend(h, l, frameon=False, fontsize=8, loc="upper left")
+    fig.text(0.5, 0.005,
+             "Level α = β = 0.95, K = 1, both series break. Rows 1–3: one example path (same random shocks in both "
+             "columns; the path with the median number of post-break misses). Rows 4–5: break at day 0, days "
+             "101–1000 of fresh paths. Dotted: what a correct model gives (5% every day; ratio 1).",
+             ha="center", fontsize=7.5, color="#52514e", wrap=True)
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    f = paths.FIGURES / f"exp14_vs_original{tag(smoke)}.png"
+    fig.savefig(f, dpi=140)
+    plt.close(fig)
+    print(f"saved {f}  (example path index {i0})")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", choices=["tune", "sims", "diag", "m1", "thresholds", "sweep", "plot", "m2"],
+    ap.add_argument("--stage", choices=["tune", "sims", "diag", "m1", "thresholds", "sweep", "plot", "m2", "compare"],
                     default="m1")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
@@ -611,6 +771,9 @@ def main():
         sweep(args.smoke)
     if args.stage in ("plot", "m2"):
         plot(args.smoke)
+        plot_tstar(args.smoke)
+    if args.stage == "compare":
+        compare(args.smoke)
     print(f"\ntotal {time.time() - t0:.0f}s")
 
 
