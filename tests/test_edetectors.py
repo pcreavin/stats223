@@ -123,3 +123,60 @@ def test_alarms_and_window_max():
     assert ed.alarms(M, 10, w)["late"][0] == 3 and ed.alarms(M, 60, w)["all"][0] == np.inf
     mx = ed.window_max(M, {"early": (1, 2), "all": (1, 5)})
     assert mx["early"][0] == 5 and mx["all"][0] == 50
+
+
+def test_alarms_and_window_max_agree_with_e_sr():
+    rng = np.random.default_rng(4)
+    Z = rng.choice(3, size=(300, 1000), p=[0.85, 0.1, 0.05])
+    r = ed.e_sr(Z, np.array([0.85, 0.1, 0.05]), P, gamma=50.0, return_path=True)
+    al, mx = ed.alarms(r["M"], 50.0), ed.window_max(r["M"])
+    for w in ed.WINDOWS:
+        np.testing.assert_array_equal(al[w], r["alarm"][w])
+        np.testing.assert_array_equal(mx[w] >= 50.0, np.isfinite(r["alarm"][w]))
+
+
+def test_e_sr_mixture_equals_e_sr_mix_uniform():
+    # the band mixture's path helper and the learned detectors' e_sr_mix are the same detector
+    Z = np.random.default_rng(8).choice(3, size=(40, 500), p=[0.85, 0.12, 0.03])
+    Q = ed.band_grid(0.95, 0.95)[0]
+    np.testing.assert_allclose(ed.e_sr_mixture(Z, Q, P), ed.e_sr_mix(Z, list(Q), P, return_path=True)["M"],
+                               rtol=1e-12)
+
+
+def test_band_grid():
+    Q, labels = ed.band_grid(0.95, 0.95)
+    assert Q.shape == (23, 3) and (1, 1) not in labels and len(set(labels)) == 23
+    np.testing.assert_allclose(Q.sum(1), 1)
+    assert (Q > 0).all()
+    np.testing.assert_allclose(ed.band_q(0.95, 0.95, 1, 1), P)
+
+
+def test_mixture_null_mean_is_t():
+    rng = np.random.default_rng(5)
+    n, T = 100_000, 50
+    Z = rng.choice(3, size=(n, T), p=P)
+    M = ed.e_sr_mixture(Z, ed.band_grid(0.95, 0.95)[0], P)
+    for t in (1, 10, 50):
+        m = M[:, t - 1]
+        assert abs(m.mean() - t) < 4 * m.std() / np.sqrt(n)
+
+
+def test_mixture_components_and_bound():
+    rng = np.random.default_rng(6)
+    Z = rng.choice(3, size=(50, 400), p=[0.85, 0.12, 0.03])
+    Q = ed.band_grid(0.95, 0.95)[0]
+    M_mix, M = ed.e_sr_mixture(Z, Q, P, return_components=True)
+    for g in (0, 7, 22):
+        np.testing.assert_allclose(M[..., g], ed.e_sr(Z, Q[g], P, return_path=True)["M"], rtol=1e-12)
+    np.testing.assert_allclose(ed.e_sr_mixture(Z, Q[:1], P), M[..., 0], rtol=1e-12)
+    assert (np.log(M) - np.log(M_mix)[..., None] <= np.log(len(Q)) + 1e-12).all()
+
+
+def test_average_of_bets_is_worse_than_average_of_detectors():
+    # averaging the daily bets = betting the mean qbar; on data from a grid point far from qbar it grows slower
+    Q, labels = ed.band_grid(0.95, 0.95)
+    Z = np.random.default_rng(7).choice(3, size=(20, 1000), p=Q[labels.index((3, 3))])
+    avg_bet = np.mean([ed.e_values(Z, q, P) for q in Q], 0)
+    np.testing.assert_allclose(avg_bet, ed.e_values(Z, Q.mean(0), P), rtol=1e-12)
+    M_bet = ed.e_sr(Z, Q.mean(0), P, return_path=True)["M"][:, -1]
+    assert (np.log(ed.e_sr_mixture(Z, Q, P)[:, -1]) > np.log(M_bet)).all()

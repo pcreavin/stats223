@@ -73,7 +73,7 @@ def _normalise(Q: np.ndarray) -> np.ndarray:
 
 
 def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim: int | None = None,
-                        return_true: bool = False):
+                        return_true: bool = False, alt_filters=()):
     """Simulate M paths and filter them with the pre-break parameters.
 
     Returns Y [M, n, K+1] (out-of-sample losses), sig [M, n, K+1] (filtered conditional sd) and
@@ -81,7 +81,10 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
     per day and uses the first K+1; since Z = L e with L lower-triangular, the first K+1 series then coincide
     exactly with the first K+1 series of a larger simulation that used the same draws. return_true=True also
     returns the TRUE conditional sd [M, n, K+1] (banks: GARCH sd before any spill_kappa scaling) and correlation of
-    X with bank k [M, n, K] of the DGP."""
+    X with bank k [M, n, K] of the DGP.
+    alt_filters: sequence of (garch, dcc) parameter tuples; each runs a further forecast filter in the same loop,
+    with the forecaster's start values (no extra draws), and a list of (sig, rho) per filter is appended to the
+    returned tuple. With alt_filters = () the output is unchanged."""
     d = p.K + 1
     dd = d if draw_dim is None else draw_dim
     if dd < d:
@@ -106,6 +109,8 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
     Y = np.empty((M, p.n, d)); SIG = np.empty((M, p.n, d)); RHO = np.empty((M, p.n, d - 1))
     if return_true:
         SIG_true = np.empty((M, p.n, d)); RHO_true = np.empty((M, p.n, d - 1))
+    alt = [dict(g=tuple(g), dcc=tuple(c), SIG=np.empty((M, p.n, d)), RHO=np.empty((M, p.n, d - 1)))
+           for g, c in alt_filters]
 
     # i = 1: start values (draw order as in R: Y, eps, sigma.sq)
     y = norm(M); eps = norm(M); s2 = norm(M) ** 2
@@ -131,10 +136,18 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
         if s == 1:                                 # DCC.GARCH.t.Forecast start values
             fs2 = norm(M) ** 2
             fQ = np.broadcast_to(Qbar, (M, d, d)).copy()
+            for f in alt:
+                f["s2"], f["Q"] = fs2, fQ
         else:
             fs2 = fw + fa * y_prev ** 2 + fb * fs2
             fQ = (1 - fA - fB) * Qbar + fA * (feps[:, :, None] * feps[:, None, :]) + fB * fQ
+            for f in alt:
+                (w_, a_, b_), (A_, B_) = f["g"], f["dcc"]
+                f["s2"] = w_ + a_ * y_prev ** 2 + b_ * f["s2"]
+                f["Q"] = (1 - A_ - B_) * Qbar + A_ * (f["eps"][:, :, None] * f["eps"][:, None, :]) + B_ * f["Q"]
         feps = y / np.sqrt(fs2)
+        for f in alt:
+            f["eps"] = y / np.sqrt(f["s2"])
         y_prev = y
         j = s - p.E - 1                            # 0-based out-of-sample day
         if j >= 0:
@@ -144,9 +157,13 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
             if return_true:
                 SIG_true[:, j] = np.sqrt(s2)
                 RHO_true[:, j] = R[:, 0, 1:]
-    if return_true:
-        return Y, SIG, RHO, SIG_true, RHO_true
-    return Y, SIG, RHO
+            for f in alt:
+                f["SIG"][:, j] = np.sqrt(f["s2"])
+                f["RHO"][:, j] = _normalise(f["Q"])[:, 0, 1:]
+    out = (Y, SIG, RHO) + ((SIG_true, RHO_true) if return_true else ())
+    if alt_filters:
+        out += ([(f["SIG"], f["RHO"]) for f in alt],)
+    return out
 
 
 # --------------------------------------------------------------------------- CoVaR of a bivariate t

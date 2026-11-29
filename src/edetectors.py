@@ -11,6 +11,12 @@ Learned bets (Extension 2) use only Z_1..Z_{t-1}, so they stay valid e-values:
   plugin   shrunk EWMA band frequencies (plugin_q);
   cluster  separate shrunk frequencies after a recent miss and otherwise (duration_q);
   combined 1/2 rate + 1/2 cluster (an average of SR processes is again one: E[M_t] = t under the null).
+
+Band mixture (Extension 3; band_grid + e_sr_mixture, which also returns the per-bet paths): constant alternatives q_g on a fixed grid of miss-rate multipliers (band_grid), combined
+as an AVERAGE OF DETECTORS, M_mix_t = (1/G) sum_g M^(g)_t. Each M^(g) - t is a null martingale, so E M_mix_t = t and
+M_mix is an e-detector; pathwise M_mix_t >= M^(g)_t / G, so it needs at most log G more evidence than the best grid
+point. Averaging the daily BETS instead, (1/G) sum_g q_g(Z_t)/p(Z_t) = qbar(Z_t)/p(Z_t), is just one detector betting
+the mean qbar: its log-growth is KL(q||p) - KL(q||qbar) per day, a loss paid every day instead of once.
 """
 from __future__ import annotations
 
@@ -18,6 +24,8 @@ import numpy as np
 from scipy import signal
 
 WINDOWS = {"matched": (250, 1000), "day1": (1, 1000)}
+R_V = (0.7, 1, 1.25, 1.5, 2, 3)          # sector miss rate x r_v
+R_C = (1, 1.5, 2, 3)                     # bank miss rate given a sector miss x r_c
 
 
 def categories(I_VaR, I_CoVaR) -> np.ndarray:
@@ -169,5 +177,34 @@ def learned_path(name: str, Z, p, hp: dict | None = None) -> np.ndarray:
     raise KeyError(name)
 
 
+def band_q(alpha: float, beta: float, r_v: float, r_c: float) -> np.ndarray:
+    """q = (1 - r_v(1-beta), r_v(1-beta)(1 - r_c(1-alpha)), r_v(1-beta) r_c(1-alpha)); (1, 1) is the null p."""
+    v = r_v * (1 - beta)
+    return np.array([1 - v, v * (1 - r_c * (1 - alpha)), v * r_c * (1 - alpha)])
+
+
+def band_grid(alpha: float, beta: float, r_v=R_V, r_c=R_C) -> tuple[np.ndarray, list]:
+    """(Q [G, 3], labels [(r_v, r_c)]) over the grid without (1, 1); G = 23 for the default grid."""
+    labels = [(v, c) for v in r_v for c in r_c if (v, c) != (1, 1)]
+    return np.array([band_q(alpha, beta, v, c) for v, c in labels]), labels
+
+
+def e_sr_mixture(Z, Q, p, return_components: bool = False):
+    """Average of the G constant-bet SR detectors (module docstring) over the last axis of Z (days 1..T).
+
+    Returns M_mix [..., T] (and the component paths [..., T, G] if asked); use window_max / alarms on either."""
+    Z, Q, p = np.asarray(Z), np.asarray(Q, float), np.asarray(p, float)
+    L = (Q / p).T[Z]                                                   # [..., T, G]
+    M = np.empty(L.shape)
+    m = np.zeros(L.shape[:-2] + L.shape[-1:])
+    with np.errstate(over="ignore", invalid="ignore"):
+        for t in range(L.shape[-2]):
+            m = (1.0 + m) * L[..., t, :]
+            M[..., t, :] = m
+    M_mix = M.mean(-1)
+    return (M_mix, M) if return_components else M_mix
+
+
 __all__ = ["categories", "e_values", "e_sr", "e_sr_mix", "alarms", "window_max", "mixture_q", "plugin_q",
-           "duration_q", "learned_path", "LEARNED", "HP", "WINDOWS"]
+           "duration_q", "learned_path", "LEARNED", "HP", "WINDOWS", "R_V", "R_C", "band_q", "band_grid",
+           "e_sr_mixture"]
