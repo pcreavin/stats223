@@ -9,16 +9,19 @@ Draws as power_sims (K = 1, draw_dim = 11, chunk 500, seed 2026), so paths coinc
 t* and with the Milestone B null paths (first 2000 of 5000) before t* and, for the sector, on every day.
 
 Stages:
-  sims     cached paths, levels 0.90 / 0.95 x rho_post x t* in {0, 400, 700, 850, 950}, M = 2000 (exp16_* in sims/)
-  budget   information budget per 1000 days (break at day 0, first seed chunk = 500 paths): UC part 1000 KL(pibar || p)
+  sims     cached paths, levels 0.90 / 0.95 x rho_post 0.9 x t* in {0, 400, 700, 850, 950}, M = 2000 (exp16_* in sims/)
+  budget   information budget per 1000 days (break at day 0; catalogue rho_post on all M paths, other rows on the first
+           seed chunk = 500 paths): UC part 1000 KL(pibar || p)
            and oracle ceiling 1000 mean KL(q_t || p) from the true sigma, rho; same code on the paper break and exp14's
            strongest clustering break -> exp16_budget.csv
   diag     VaR / joint rates, lag-k profiles (path bootstrap), startup test, checks C0-C9 -> exp16_diagnostics.csv,
            exp16_checks.csv
+  ceiling  the bound P(joint) <= P(bank > c) for any dependence-only break; checked against the brief (C10) in diag
+  Verdict: too difficult (the oracle budget is below the ceiling, 0.45 / 2.26 nats per 1000 days, far below log gamma).
   m1 = sims + budget + diag.  --smoke: M = 500 (one seed chunk, still aligned with the cached paths), rho_post 0.9,
   t* in {0, 400}.
 
-Usage: python experiments/16_contagion_break.py [--stage sims|budget|diag|m1] [--smoke]
+Usage: python experiments/16_contagion_break.py [--stage sims|budget|diag|ceiling|m1] [--smoke]
 """
 from __future__ import annotations
 
@@ -30,17 +33,19 @@ import time
 import numpy as np
 import pandas as pd
 
+from scipy import stats
+
 from src import dgp, null_sims, oracle, paths, power_sims, sims_io
 
 N, E, K, M, SEED = 1000, 5001, 1, 2000, 2026
 LEVELS = (0.9, 0.95)
 RHO_PRE = 0.5
-RHO_POST = (0.65, 0.8, 0.9)
+RHO_POST = (0.9,)                            # cached catalogue set (break recorded as too difficult)
+BUDGET_RHO = (0.65, 0.8, 0.9)                # budget rows (approach to the ceiling)
 T_STARS = (0, 400, 700, 850, 950)
 DRAW_DIM, CHUNK = power_sims.DRAW_DIM, 500
 LAGS = (1, 2, 5, 10, 20)
 N_BOOT = 400
-BUDGET_PATHS = CHUNK                         # first seed chunk: the same paths as cached paths 0..499
 BURN = 100                                   # days dropped for "steady state" summaries (break at day 0)
 REF_BUDGET = {"paper break (β_post 0.85)": 34.0, "exp14 clustering (α_post 0.4)": 6.0}
 EXP14_AP = 0.4
@@ -177,44 +182,79 @@ def exp14_params(lv) -> dgp.DGPParams:
 
 
 def budget(smoke: bool):
+    """Catalogue rho_post: every seed chunk of the cached paths (M paths); other rho_post and the references: first
+    seed chunk only."""
     rps, _, m = grid(smoke)
-    specs = [(f"contagion ρ_post {rp:g}", rp, lambda lv, rp=rp: params(rp, 0)) for rp in rps]
-    specs += [("paper break (β_post 0.85)", np.nan, lambda lv: oracle.params(0, 0.85, K)),
-              ("exp14 clustering (α_post 0.4)", np.nan, exp14_params)]
+    specs = [(f"contagion ρ_post {rp:g}", rp, lambda lv, rp=rp: params(rp, 0),
+              m // CHUNK if rp in rps else 1) for rp in BUDGET_RHO]
+    specs += [("paper break (β_post 0.85)", np.nan, lambda lv: oracle.params(0, 0.85, K), 1),
+              ("exp14 clustering (α_post 0.4)", np.nan, exp14_params, 1)]
+    st = slice(BURN, N)
     rows = []
     for lv in LEVELS:
         p0 = oracle.p_null(lv)
-        for label, rp, mk in specs:
+        for label, rp, mk, n_ch in specs:
             t0 = time.time()
-            tr = with_q(truth(mk(lv), BUDGET_PATHS, SEED), lv)
-            q = tr["q"]
-            pibar = q.mean((0, 1))
-            klq = oracle.kl(q, p0)                                   # [m, n]
-            st = slice(BURN, N)
-            row = dict(scenario=label, level=lv, rho_post=rp, paths=BUDGET_PATHS,
-                       uc_budget=1000 * float(oracle.kl(pibar, p0)), oracle_budget=1000 * float(klq.mean()),
-                       oracle_budget_path_sd=1000 * float(klq.mean(1).std(ddof=1)),
-                       q_var=float((q[..., 1] + q[..., 2]).mean()), q_joint=float(q[..., 2].mean()),
-                       q_joint_path_se=float(q[..., 2].mean(1).std(ddof=1) / np.sqrt(q.shape[0])),
-                       q_joint_sd=float(q[:, st, 2].std()), rho_true=float(tr["rho_true"][:, st].mean()),
-                       rho_forecast=float(tr["rho"][:, st].mean()),
-                       joint_rate=float(tr["I_CoVaR"].mean()), var_rate=float(tr["I_VaR"].mean()),
-                       ref_budget=REF_BUDGET.get(label, np.nan))
-            # realised minus predicted joint misses (martingale differences): z for "frequencies match mean q"
-            dlt = (tr["I_CoVaR"] - q[..., 2]).mean(1)
-            row["joint_vs_q_z"] = dlt.mean() / (dlt.std(ddof=1) / np.sqrt(dlt.size))
-            dlt = (tr["I_VaR"] - q[..., 1] - q[..., 2]).mean(1)
-            row["var_vs_q_z"] = dlt.mean() / (dlt.std(ddof=1) / np.sqrt(dlt.size))
-            if not np.isnan(rp):                                     # recomputed indicators = cached paths 0..499
-                Iv, Ij = load(lv, rp, 0, m, smoke)
-                row["matches_cache"] = bool(np.array_equal(Iv[:BUDGET_PATHS], tr["I_VaR"])
-                                            and np.array_equal(Ij[:BUDGET_PATHS], tr["I_CoVaR"]))
+            acc = {k: [] for k in ("qb", "kl", "ic", "iv", "rt", "rf", "s1", "s2")}
+            same = True
+            for c in range(n_ch):
+                tr = with_q(truth(mk(lv), CHUNK, SEED, chunk_index=c), lv)
+                q = tr["q"]
+                acc["qb"].append(q.mean(1))                          # [m, 3] per-path band means
+                acc["kl"].append(oracle.kl(q, p0).mean(1))
+                acc["ic"].append(tr["I_CoVaR"].mean(1))
+                acc["iv"].append(tr["I_VaR"].mean(1))
+                acc["rt"].append(tr["rho_true"][:, st].mean(1))
+                acc["rf"].append(tr["rho"][:, st].mean(1))
+                acc["s1"].append(q[:, st, 2].sum(1))
+                acc["s2"].append((q[:, st, 2] ** 2).sum(1))
+                if rp in rps:                                        # recomputed indicators = cached paths
+                    Iv, Ij = load(lv, rp, 0, m, smoke)
+                    sl = slice(c * CHUNK, (c + 1) * CHUNK)
+                    same &= bool(np.array_equal(Iv[sl], tr["I_VaR"]) and np.array_equal(Ij[sl], tr["I_CoVaR"]))
+            a = {k: np.concatenate(v) for k, v in acc.items()}
+            qb, n_p = a["qb"], a["qb"].shape[0]
+            nd = n_p * (N - BURN)
+            pibar = qb.mean(0)
+            row = dict(scenario=label, level=lv, rho_post=rp, paths=n_p,
+                       uc_budget=1000 * float(oracle.kl(pibar, p0)), oracle_budget=1000 * float(a["kl"].mean()),
+                       oracle_budget_path_sd=1000 * float(a["kl"].std(ddof=1)),
+                       q_var=float(pibar[1] + pibar[2]), q_joint=float(pibar[2]),
+                       q_joint_path_se=float(qb[:, 2].std(ddof=1) / np.sqrt(n_p)),
+                       q_joint_sd=float(np.sqrt(a["s2"].sum() / nd - (a["s1"].sum() / nd) ** 2)),
+                       rho_true=float(a["rt"].mean()), rho_forecast=float(a["rf"].mean()),
+                       joint_rate=float(a["ic"].mean()), var_rate=float(a["iv"].mean()),
+                       ref_budget=REF_BUDGET.get(label, np.nan), matches_cache=same if rp in rps else np.nan)
+            # realised minus predicted misses per path (martingale differences): z for "frequencies match mean q"
+            for nm, d in (("joint", a["ic"] - qb[:, 2]), ("var", a["iv"] - qb[:, 1] - qb[:, 2])):
+                row[f"{nm}_vs_q_z"] = d.mean() / (d.std(ddof=1) / np.sqrt(d.size))
             rows.append(row)
-            print(f"  level {lv} {label}: UC {row['uc_budget']:.2f}, oracle {row['oracle_budget']:.2f} nats/1000d "
-                  f"[{time.time() - t0:.0f}s]", flush=True)
+            print(f"  level {lv} {label}: UC {row['uc_budget']:.2f}, oracle {row['oracle_budget']:.2f} nats/1000d, "
+                  f"{n_p} paths [{time.time() - t0:.0f}s]", flush=True)
     df = pd.DataFrame(rows)
     df.to_csv(paths.DERIVED / f"exp16_budget{tag(smoke)}.csv", index=False)
     return df
+
+
+# --------------------------------------------------------------------------- ceiling (dependence-only breaks)
+CEILING_REF = {0.95: dict(c=3.283, ceil_pct=0.409, ratio=1.64, kl=0.45),
+               0.9: dict(c=2.245, ceil_pct=1.693, ratio=1.69, kl=2.26)}     # the brief's numbers
+
+
+def ceiling() -> pd.DataFrame:
+    """With unchanged marginals P(joint) <= P(bank > its CoVaR threshold c) = t5.sf(c sqrt(5/3)), c at rho_hat = 0.5;
+    the most evidence any dependence-only break can carry (K = 1, sector misses nominal)."""
+    nu, rows = 5.0, []
+    for lv in LEVELS:
+        p0 = oracle.p_null(lv)
+        c = dgp.covar_c(RHO_PRE, lv, lv, nu)
+        b = c * np.sqrt(nu / (nu - 2))
+        ceil = float(stats.t.sf(b, nu))
+        q = np.array([lv, (1 - lv) - ceil, ceil])
+        near = float(oracle.band_probs(stats.t.ppf(lv, nu), b, 0.9995, nu)[2])
+        rows.append(dict(level=lv, c=c, ceil_pct=100 * ceil, ratio=ceil / p0[2], kl=1000 * float(oracle.kl(q, p0)),
+                         q_joint_rho_09995=near, **{f"ref_{k}": v for k, v in CEILING_REF[lv].items()}))
+    return pd.DataFrame(rows)
 
 
 # --------------------------------------------------------------------------- diagnostics and checks
@@ -276,15 +316,22 @@ def diag(smoke: bool):
             ok = bool((g.joint_ratio_nom > 1).all() and (np.diff(g.joint_ratio_nom) > 0).all())
             out.append(("C4", f"joint rate / nominal > 1 and increasing in ρ_post (level {lv}, t* {t})",
                         "  ".join(f"{x:.2f}±{s:.2f}" for x, s in zip(g.joint_ratio_nom, g.joint_ratio_nom_se)), ok))
-    for r in bud[bud.rho_post.notna()].itertuples():
-        e = br[np.isclose(br.level, r.level) & np.isclose(br.rho_post, r.rho_post) & (br.t_star == 0)].iloc[0]
-        se = np.hypot(e.joint_rate_se, r.q_joint_path_se)
-        z = (e.joint_rate - r.q_joint) / se
-        out.append(("C5", f"joint rate (t* 0, M = {e.M}) within 3 SE of oracle mean q_joint ({r.paths} paths) "
-                    f"(level {r.level}, ρ_post {r.rho_post:g})",
-                    f"{e.joint_rate:.5f} vs {r.q_joint:.5f}, z = {z:+.2f}; same-path z = {r.joint_vs_q_z:+.2f}; "
-                    f"recomputed = cached: {r.matches_cache}", abs(z) <= 3 and abs(r.joint_vs_q_z) <= 3
-                    and bool(r.matches_cache)))
+    for r in bud[bud.matches_cache.notna()].itertuples():
+        out.append(("C5", f"joint frequency = oracle mean q_joint on the same {r.paths} paths (realised − q per path, "
+                    f"|z| ≤ 3); recomputed indicators = cache (level {r.level}, ρ_post {r.rho_post:g})",
+                    f"{r.joint_rate:.5f} vs {r.q_joint:.5f}, z = {r.joint_vs_q_z:+.2f}; sector z = {r.var_vs_q_z:+.2f}; "
+                    f"= cache: {bool(r.matches_cache)}", abs(r.joint_vs_q_z) <= 3 and bool(r.matches_cache)))
+    cl = ceiling()
+    for r in cl.itertuples():
+        ok = all(round(getattr(r, k), dg) == getattr(r, f"ref_{k}") for k, dg in
+                 (("c", 3), ("ceil_pct", 3), ("ratio", 2), ("kl", 2)))
+        out.append(("C10", f"ceiling for dependence-only breaks reproduces the brief (level {r.level})",
+                    f"c {r.c:.3f}, {r.ceil_pct:.3f}%, {r.ratio:.2f}x, {r.kl:.2f} nats vs {r.ref_c}, {r.ref_ceil_pct}%, "
+                    f"{r.ref_ratio}x, {r.ref_kl}; band_probs at ρ 0.9995: {100 * r.q_joint_rho_09995:.3f}%", ok))
+        g = bud[bud.rho_post.notna() & np.isclose(bud.level, r.level)]
+        out.append(("C11", f"contagion oracle budget below the ceiling (level {r.level})",
+                    " ".join(f"ρ {x.rho_post:g}: {x.oracle_budget:.2f}" for x in g.itertuples()) + f" < {r.kl:.2f}",
+                    bool((g.oracle_budget < r.kl).all())))
     for r in bud.itertuples():
         out.append(("C9", f"budget: UC part ≤ oracle ceiling ({r.scenario}, level {r.level})",
                     f"{r.uc_budget:.2f} ≤ {r.oracle_budget:.2f} nats / 1000 days", r.uc_budget <= r.oracle_budget + 1e-9))
@@ -320,7 +367,7 @@ def report(d, bud, ck):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", choices=["sims", "budget", "diag", "m1"], default="m1")
+    ap.add_argument("--stage", choices=["sims", "budget", "diag", "ceiling", "m1"], default="m1")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
     paths.ensure_dirs()
@@ -331,6 +378,8 @@ def main():
     if args.stage in ("budget", "m1"):
         print("information budget ...", flush=True)
         budget(args.smoke)
+    if args.stage == "ceiling":
+        print(ceiling().to_string(index=False, float_format=lambda x: f"{x:.4g}"))
     if args.stage in ("diag", "m1"):
         report(*diag(args.smoke))
     print(f"\ntotal {time.time() - t0:.0f}s")
