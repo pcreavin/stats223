@@ -1,8 +1,13 @@
 # Findings: systemic risk surveillance with e-detectors
 
 These are working notes for the STATS 223 project. They cover the paper, the repo, Extension 1 (the oracle), the
-concepts behind the comparison, and the plan and progress for Extension 2 (learned e-detectors). Last updated
-2026-10-30, on branch `edet-learned`.
+concepts behind the comparison, Extension 2 (learned e-detectors), Extension 3 (a clustering bet) and Extension 4
+(monitoring with no end date). Last updated 2026-11-11, on branch `sahil-ext3`.
+
+**Result files:**
+- [`EXTENSION.md`](EXTENSION.md): Extension 1;
+- [`EXTENSION2_RESULTS.md`](EXTENSION2_RESULTS.md): Extension 2;
+- [`EXTENSION3_RESULTS.md`](EXTENSION3_RESULTS.md): Extensions 3–4 and the overall synthesis (§ 5 there).
 
 ---
 
@@ -188,11 +193,14 @@ bound on performance** and not a usable method.
 - **Paper's break (used now):** GARCH and DCC persistence go from 0.7 to β_post. This raises the miss rate, the joint
   misses and the clustering all at once. It is needed for comparability, but it can't isolate which detector feature
   does the work.
-- **Possible later additions:**
+- **Clustering-only break (done, Extension 3):** simulated directly on Z_t as a hidden calm/turbulent chain whose
+  average miss rate stays exactly 5%. See `EXTENSION3_RESULTS.md` § 2.
+- **Rate breaks of chosen size (done, Extension 4):** iid on Z_t with the miss rates measured from the GARCH breaks,
+  plus a smaller "tiny" one.
+- **Still open:**
   - **Correlation-only break**, e.g. ρ̄ 0.5 → 0.8: market misses stay at exactly 5% and only joint misses rise. This
     is a pure systemic failure.
-  - **Static forecaster:** the correct unconditional quantile while the truth is GARCH. The miss rate is right on
-    average but the misses cluster. This is the cleanest test of clustering detection.
+  - **Static (historical-simulation) forecaster on GARCH data:** the realistic version of the clustering break.
   - **Gradual drift**, and **temporary break then recovery**.
 
 ---
@@ -250,15 +258,56 @@ null. They are then frozen.
 | M4: write-up into `EXTENSION.md` | not done (`EXTENSION2_RESULTS.md` is the stand-alone version) |
 
 **Headline (α = β = 0.95; e-detectors may alarm from day 1, theirs from day 250):**
-- At the same 10% false-alarm rate, learned e-detectors beat their Joint detector: power 0.67–0.70 vs 0.44 at
-  t* = 850, and 0.52 vs 0.38 on the small break (β_post = 0.75).
+- At the same 10% false-alarm rate, learned e-detectors beat their Joint detector:
+  - power 0.67–0.70 vs 0.44 at t* = 850 (any alarm by day 1,000, the paper's definition);
+  - **0.60–0.63 vs 0.35 counting only alarms after the break;**
+  - 0.52 vs 0.38 on the small break (β_post = 0.75).
 - On the same paths they detect about 110 days sooner for a break at day 0, and 23–35 days sooner for breaks at days
   400–850.
 - They still win when held to the same day-250 start.
-- The oracle is not a strict ceiling: its threshold γ = 10,000 is uncalibrated, so it loses on small breaks.
+- The oracle at γ = 10,000 is not a strict ceiling, because that threshold is too strict. At the rate mixture's own
+  threshold it is faster than every learned detector (e.g. 89% vs 60% after-break power at t* = 850); see
+  `experiments/12b_oracle_threshold.py`.
 - The simple rate-mixture bet is best; the clustering bet doesn't help on this break.
 
-### Open questions for M3
-- Do learned bets close the gap to the oracle once there is no head start?
-- Does the clustering bet (E3) add power over the rate bet (E1) on the paper's break?
-- With a calibrated γ̂, do the e-detectors beat their detector on small breaks (β_post = 0.75), where the oracle lost?
+### Answers to the M3 questions
+- **Gap to the oracle:** learned bets get roughly halfway from their method to the oracle, when the oracle uses the
+  same threshold.
+- **Clustering bet on the paper's break:** no, the `cluster` bet adds nothing there. Extension 3 explains why, and
+  builds a bet that does work when misses cluster.
+- **Small breaks:** yes, the calibrated e-detectors beat their detector on the small break (0.52 vs 0.38).
+
+---
+
+## 7. Extension 3: a clustering bet that learns from the past
+
+Full write-up: `EXTENSION3_RESULTS.md` §§ 1–3.
+- **Self-exciting plug-in (`selfexcite_q`).** P(miss today) = logistic(a + b × recent miss share). (a, b) are
+  refitted each day by recursive logistic regression on past days only, starting at the null.
+- **No tuning.** Six settings of memory δ and forgetting λ are averaged (`selfmix`). The robust detector `allmix` puts
+  ½ on the 12 fixed rate bets and ½ on the 6 plug-ins.
+- **Clustering-only break** (average miss rate stays 5%): the self-exciting mix wins clearly. It reaches 67% vs 35%
+  for theirs with 40% bursts at t* = 800, and fires first on 89–97% of paths. The old `cluster` bet is the worst
+  detector there.
+- **Paper's GARCH break:** the self-exciting mix is weaker than the rate bets (44% vs 60% at t* = 850) because chasing
+  clusters forces a higher threshold. `allmix` stays within 1–5 points of the best.
+- **`allmix` beats their method in all 18 fixed-horizon scenarios** of the two experiments.
+
+## 8. Extension 4: monitoring with no end date
+
+Full write-up: `EXTENSION3_RESULTS.md` § 4.
+- **Yardstick:** the average run length to a false alarm, ARL₀ = 10,000 days for every detector.
+  - **Ours:** e-detectors are guaranteed ARL₀ ≥ γ by optional stopping. The calibrated γ is ≈ 6,900–7,600.
+  - **Theirs:** their method needs its thresholds rescaled by simulation (s = 1.031). Their 1,000-day thresholds kept
+    as they are give ARL₀ ≈ 7,750.
+- **The edge grows for small breaks:** the rate mixture is 28% faster at the paper's size and 33–41% faster for
+  small and tiny breaks. Their 250-day window caps the evidence; SR does not.
+- **`allmix` beats their method in all 10 scenarios** (11–40% faster).
+- **Break timing:** delays are the same for breaks at day 500 and day 5,000.
+
+## 9. Next steps
+- **GARCH realism checks:** the paper's break at t* = 5,000 on the real GARCH model, and a historical-simulation
+  forecaster on GARCH data.
+- **Several banks (K = 5):** the data are already simulated.
+- **A correlation-only break.**
+- **The real-data application.**

@@ -2,7 +2,12 @@
 
 STATS 223 project. We replicate Dimitriadis & Hoga (2026), *Systemic Risk Surveillance* (arXiv:2601.08598), in Python, covering their VaR, CoVaR and reverse CoVaR monitoring. We then extend it with e-detectors. The authors' R code (CC0) is included as a read-only submodule in `external/dh_replication`.
 
-**Status:** the replication is complete. See [REPLICATION.md](REPLICATION.md). The e-detector extension is in progress: see [EXTENSION.md](EXTENSION.md) (time-varying oracle, K = 1).
+**Status:** the replication is complete. See [REPLICATION.md](REPLICATION.md). The e-detector extensions are written up in:
+- [EXTENSION.md](EXTENSION.md): time-varying oracle, K = 1;
+- [EXTENSION2_RESULTS.md](EXTENSION2_RESULTS.md): learned e-detectors on the paper's break;
+- [EXTENSION3_RESULTS.md](EXTENSION3_RESULTS.md): a clustering bet, monitoring with no end date, and the overall result.
+
+[FINDINGS.md](FINDINGS.md) is the running summary.
 
 ## Setup
 
@@ -22,7 +27,7 @@ cd r && Rscript -e 'renv::restore()' && cd ..  # R 4.3.1; only for the applicati
 | `tests/` | unit tests and exact cross-checks against their R code |
 | `r/` | renv project: multivariate GARCH fit for the application, `xcheck_*.R` cross-checks |
 | `data/targets/` | numbers extracted from their stored results (Figures 2–6, delays) |
-| `docs/img/` | figures used in REPLICATION.md |
+| `docs/img/` | figures used in the results files |
 | `external/dh_replication` | their replication code (submodule, read-only) |
 
 Outputs go to `data/derived/` and `figures/`. Both are git-ignored.

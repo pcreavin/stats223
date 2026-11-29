@@ -7,9 +7,11 @@ STATS 223 project: a Python replication of Dimitriadis & Hoga (2026), *Systemic 
 |---|---|---|
 | Replication (critical values, Tables 1–2, Figures 2–3, 5–6) | done, all checks PASS | `REPLICATION.md` |
 | Extension 1: time-varying oracle e-SR detector (K = 1) | done, written up | `EXTENSION.md` |
-| Extension 2+: realistic (non-oracle) e-detectors | next | not started |
+| Extension 2: learned e-detectors (rate mixture, plug-in, cluster) vs their detector | done, written up | `EXTENSION2_RESULTS.md` (branch `sahil`) |
+| Extension 3: self-exciting plug-in bet; clustering-only break | done, written up | `EXTENSION3_RESULTS.md` §§ 1–3 (branch `sahil-ext3`) |
+| Extension 4: monitoring with no end date (average run length) | done, written up | `EXTENSION3_RESULTS.md` § 4 (branch `sahil-ext3`) |
 
-Everything is merged into `main` (and `paul`). Branch new work from `main`. The extension code is `src/oracle.py`, `src/edetectors.py`, `experiments/11_oracle_k1.py` and their tests.
+Replication and Extension 1 are merged into `main` (and `paul`); Extensions 2–4 live on `sahil` / `sahil-ext3`. `FINDINGS.md` is the running summary of everything. Extension 1 code: `src/oracle.py`, `experiments/11_oracle_k1.py`. Extensions 2–4: `src/edetectors.py`, `src/ecalibrate.py`, `src/evaluation.py`, `src/zbreaks.py`, `src/forever.py`, `experiments/12*_*.py`, `13_cluster_break.py`, `14_no_end_date.py`.
 
 ## Setup
 ```bash
@@ -37,8 +39,19 @@ R (4.3.1, `cd r && Rscript -e 'renv::restore()'`) is only needed for the applica
 | `src/monitoring.py` | monitoring loop / Joint detector |
 | `src/their_*.py` | loaders for their stored `.rds` results |
 | `src/oracle.py` | true band probabilities q_t (Gauss–Legendre quadrature) |
-| `src/edetectors.py` | joint three-band e-Shiryaev–Roberts detector |
+| `src/edetectors.py` | joint three-band e-Shiryaev–Roberts detector; learned bets (rate mixture, plug-in, cluster, self-exciting) and `learned_path`; block-wise state for long runs |
+| `src/ecalibrate.py` | calibrated γ̂ (90th percentile of max M_t over iid null paths), cached |
+| `src/evaluation.py` | paired statistics; `common_delays` (delays on paths every detector catches, so differences add up) |
+| `src/zbreaks.py` | breaks simulated directly on Z_t: clustering-only (hidden calm/turbulent chain) and rate breaks |
+| `src/forever.py` | monitoring with no end date: block-wise runs, first-passage over a threshold grid, ARL calibration |
 
-## Open questions from Extension 1 (see `EXTENSION.md` § Findings)
-- The oracle's advantage at late breaks is partly a head start (M_t = t before the break). A fair comparison needs a detector that has to learn q_t.
-- The threshold γ = n/ι is uncalibrated (size 0), which costs power for small breaks (β_post = 0.75). Calibrating γ, or a different e-process, is a natural next step.
+## Open questions (see `EXTENSION3_RESULTS.md` § 6 and `FINDINGS.md` § 9)
+- **GARCH realism checks for Extensions 3–4,** which used breaks simulated directly on Z_t:
+  - the paper's break at t* = 5,000 on the GARCH model;
+  - a historical-simulation forecaster on GARCH data.
+- **Several banks (K = 5):** the power sims already contain 5 banks.
+- **A correlation-only break.**
+- **The real-data application** with the e-detectors.
+- **Notes for running the code:**
+  - the venv is tied to the repo path, so after moving the repo, rerun `.venv/bin/python -m pip install -e .`;
+  - `data/derived/` caches can be rebuilt with the commands in each results file.
