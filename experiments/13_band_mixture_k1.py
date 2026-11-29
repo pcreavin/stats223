@@ -99,10 +99,10 @@ def calibrate(B, tag):
                 U = rng.random((min(CAL_CHUNK, B - s), N))
                 Z = ((U >= p[0]).astype(np.int8) + (U >= p[0] + p[1])).astype(np.int8)
                 M_mix, M = ed.e_sr_mixture(Z, Q, p, return_components=True)
+                mx_mix, mx_comp = ed.window_max(M_mix), ed.window_max(np.moveaxis(M, -1, -2))   # comp: [paths, G]
                 for w in ed.WINDOWS:
-                    res.setdefault(f"max_mix_{w}", []).append(ed.window_max(M_mix)[w])
-                    res.setdefault(f"max_comp_{w}", []).append(
-                        np.where(ed._in_window(N, w)[:, None], M, -np.inf).max(-2))       # [paths, G]
+                    res.setdefault(f"max_mix_{w}", []).append(mx_mix[w])
+                    res.setdefault(f"max_comp_{w}", []).append(mx_comp[w])
                 res.setdefault("Mmix_tc", []).append(M_mix[:, np.array(T_CHECK) - 1])
             OUT.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(f, **{k: np.concatenate(v) for k, v in res.items()})
