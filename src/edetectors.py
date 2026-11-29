@@ -11,6 +11,9 @@ Learned bets (Extension 2) use only Z_1..Z_{t-1}, so they stay valid e-values:
   plugin   shrunk EWMA band frequencies (plugin_q);
   cluster  separate shrunk frequencies after a recent miss and otherwise (duration_q);
   combined 1/2 rate + 1/2 cluster (an average of SR processes is again one: E[M_t] = t under the null).
+Extension 3 (clustering):
+  selfmix  average of SR processes over self-exciting plug-ins (selfexcite_q), one per (delta, lam) in SELF_GRID;
+  allmix   1/2 the rate mixture's fixed bets + 1/2 the self-exciting plug-ins (neither half tuned).
 """
 from __future__ import annotations
 
@@ -76,19 +79,21 @@ def window_max(M, windows: dict = WINDOWS, t0: int = 0) -> dict:
     return {w: np.where(inw, M, -np.inf).max(-1) for w, inw in masks.items()}
 
 
-def e_sr_mix(Z, qs, p, w=None, gamma: float = 1e4, windows: dict = WINDOWS, return_path: bool = False):
+def e_sr_mix(Z, qs, p, w=None, gamma: float = 1e4, windows: dict = WINDOWS, return_path: bool = False, M0=0.0,
+             t0: int = 0):
     """Weighted average of SR processes, one per bet in `qs` (each constant (3,) or per-day [..., T, 3]); the alarm
-    is on the average. Uniform weights by default."""
+    is on the average. Uniform weights by default. To continue over time blocks, pass the previous block's
+    per-bettor `M_last` [..., J] as M0 and the days already processed as t0."""
     L = np.stack([e_values(Z, q, p) for q in qs], -1)                  # [..., T, J]
     J = L.shape[-1]
     w = np.full(J, 1.0 / J) if w is None else np.asarray(w, float)
-    m = np.zeros(L.shape[:-2] + (J,))
+    m = np.broadcast_to(np.asarray(M0, float), L.shape[:-2] + (J,)).copy()
     M = np.empty(L.shape[:-1])
     with np.errstate(over="ignore", invalid="ignore"):
         for t in range(L.shape[-2]):
             m = (1.0 + m) * L[..., t, :]
             M[..., t] = m @ w
-    out = dict(alarm=alarms(M, gamma, windows), M_last=m, gamma=gamma)
+    out = dict(alarm=alarms(M, gamma, windows, t0), M_last=m, gamma=gamma)
     if return_path:
         out["M"] = M
     return out
@@ -148,8 +153,73 @@ def duration_q(Z, p, h: int = 1, lam: float = 0.98, kappa: float = 50.0, one_sid
     return _one_sided(q, p) if one_sided else q
 
 
-LEARNED = ("rate", "plugin", "cluster", "combined")
-HP = dict(plugin=dict(lam=0.99, kappa=50.0), cluster=dict(h=1, lam=0.99, kappa=50.0))   # frozen: exp 12a --tune (seed 7)
+def selfexcite_q(Z, p, delta: float = 0.9, lam: float = 0.99, kappa: float = 50.0, kappa_r: float = 20.0,
+                 return_fit: bool = False, state: dict | None = None, return_state: bool = False):
+    """Self-exciting plug-in bet q_t [..., T, 3]: the chance of a miss rises with the recent miss share.
+
+    x_t = recent miss share (EWMA of 1{Z_s >= 1}, s < t, decay delta, started at the null rate pm = p1 + p2) and
+    feature f_t = (x_t - pm) / pm. P(miss) pi_t = sigmoid(a_t + b_t f_t), with (a, b) fitted on days s < t by
+    recursive logistic regression: one Newton step per day, forgetting lam, and a prior worth kappa days at the null
+    (a = logit pm, b = 0) that is kept at constant strength, so q_1 = p; b >= 0 (misses make misses more likely).
+    The joint share among misses r_t is a shrunk EWMA (prior r0 = p2 / pm, weight kappa_r misses). Two-sided: on
+    calm days it may bet fewer misses than p. return_fit=True also returns (a_t, b_t) [..., T, 2]. To run over time
+    in blocks, pass the previous block's `state` (from return_state=True); the result equals one long run."""
+    Z, p = np.asarray(Z), np.asarray(p, float)
+    pm = p[1] + p[2]
+    r0 = p[2] / pm
+    shape, T = Z.shape[:-1], Z.shape[-1]
+    vf = (1 - pm) / pm * (1 - delta) / (1 + delta)                     # null variance of f
+    a0 = np.log(pm / (1 - pm))
+    h0a, h0b = kappa * pm * (1 - pm), kappa * pm * (1 - pm) * vf       # prior precision of a, b
+    if state is None:
+        a, b = np.full(shape, a0), np.zeros(shape)
+        Haa, Hab, Hbb = np.full(shape, h0a), np.zeros(shape), np.full(shape, h0b)
+        x, n1, n2 = np.full(shape, pm), np.zeros(shape), np.zeros(shape)
+    else:
+        a, b, Haa, Hab, Hbb, x, n1, n2 = (state[k] for k in SELF_STATE)
+    miss, joint = (Z >= 1).astype(float), (Z == 2).astype(float)
+    q = np.empty(Z.shape + (3,))
+    fit = np.empty(Z.shape + (2,)) if return_fit else None
+    for t in range(T):
+        f = (x - pm) / pm
+        pi = 1.0 / (1.0 + np.exp(-(a + b * f)))
+        pic = np.clip(pi, pm / 4, 0.5)
+        r = np.clip((n2 + kappa_r * r0) / (n1 + kappa_r), r0 / 2, 0.5)
+        q[..., t, 0], q[..., t, 1], q[..., t, 2] = 1 - pic, pic * (1 - r), pic * r
+        if return_fit:
+            fit[..., t, 0], fit[..., t, 1] = a, b
+        y = miss[..., t]                                               # day t is used only from day t + 1 on
+        w = pi * (1 - pi)
+        Haa = lam * Haa + (1 - lam) * h0a + w
+        Hab = lam * Hab + w * f
+        Hbb = lam * Hbb + (1 - lam) * h0b + w * f * f
+        ga = (y - pi) - (1 - lam) * h0a * (a - a0)
+        gb = (y - pi) * f - (1 - lam) * h0b * b
+        det = Haa * Hbb - Hab ** 2
+        a = a + (Hbb * ga - Hab * gb) / det
+        b = np.maximum(b + (Haa * gb - Hab * ga) / det, 0.0)
+        x = delta * x + (1 - delta) * y
+        n1 = lam * n1 + y
+        n2 = lam * n2 + joint[..., t]
+    out = (q,) + ((fit,) if return_fit else ()) + ((dict(zip(SELF_STATE, (a, b, Haa, Hab, Hbb, x, n1, n2))),)
+                                                 if return_state else ())
+    return out if len(out) > 1 else q
+
+
+SELF_STATE = ("a", "b", "Haa", "Hab", "Hbb", "x", "n1", "n2")
+
+
+SELF_GRID = tuple((d, l) for d in (0.7, 0.9, 0.97) for l in (0.99, 0.995))   # (delta, lam), fixed in advance
+SELF_SINGLES = tuple(f"self{i}" for i in range(len(SELF_GRID)))            # one plug-in each: sensitivity only
+
+LEARNED = ("rate", "plugin", "cluster", "combined", "selfmix", "allmix")
+HP = dict(plugin=dict(lam=0.99, kappa=50.0), cluster=dict(h=1, lam=0.99, kappa=50.0),   # frozen: exp 12a --tune
+          self=dict(kappa=50.0))                                                       # fixed, not tuned
+
+
+def self_qs(Z, p, kappa: float = HP["self"]["kappa"]) -> list:
+    """The SELF_GRID plug-in bets, each [..., T, 3]."""
+    return [selfexcite_q(Z, p, d, l, kappa) for d, l in SELF_GRID]
 
 
 def learned_path(name: str, Z, p, hp: dict | None = None) -> np.ndarray:
@@ -166,8 +236,18 @@ def learned_path(name: str, Z, p, hp: dict | None = None) -> np.ndarray:
         J = len(qs)
         return e_sr_mix(Z, qs + [duration_q(Z, p, **hp["cluster"])], p,
                         w=[0.5 / J] * J + [0.5], return_path=True)["M"]
+    if name == "selfmix":
+        return e_sr_mix(Z, self_qs(Z, p, **hp["self"]), p, return_path=True)["M"]
+    if name == "allmix":
+        qs, ss = list(mixture_q(p)), self_qs(Z, p, **hp["self"])
+        return e_sr_mix(Z, qs + ss, p, w=[0.5 / len(qs)] * len(qs) + [0.5 / len(ss)] * len(ss),
+                        return_path=True)["M"]
+    if name in SELF_SINGLES:
+        d, l = SELF_GRID[SELF_SINGLES.index(name)]
+        return e_sr(Z, selfexcite_q(Z, p, d, l, **hp["self"]), p, return_path=True)["M"]
     raise KeyError(name)
 
 
 __all__ = ["categories", "e_values", "e_sr", "e_sr_mix", "alarms", "window_max", "mixture_q", "plugin_q",
-           "duration_q", "learned_path", "LEARNED", "HP", "WINDOWS"]
+           "duration_q", "selfexcite_q", "self_qs", "learned_path", "LEARNED", "HP", "SELF_GRID", "SELF_SINGLES",
+           "WINDOWS"]

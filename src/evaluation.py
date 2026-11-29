@@ -35,4 +35,22 @@ def paired_delay(d_theirs, d_other, t_star, B=2000, seed=0):
                 diff_mean=diff.mean(), ci_mean=ci(bs.mean(1)), wilcoxon_p=w)
 
 
-__all__ = ["summarise", "mcnemar", "paired_delay"]
+def common_delays(days: dict, t_star: int, ref: str = "theirs") -> dict:
+    """Delays on the paths that EVERY detector in `days` catches after the break, so differences of medians add up.
+
+    Returns {detector: dict(n_common, delay_median, sooner_than_ref, first_vs_ref, tie_vs_ref)}: sooner_than_ref is
+    median(ref) - median(detector) on those paths; first_vs_ref the share of them where the detector alarms strictly
+    before `ref`."""
+    after = {k: np.isfinite(d) & (d > t_star) for k, d in days.items()}
+    common = np.logical_and.reduce(list(after.values()))
+    med = {k: float(np.median(d[common] - t_star)) if common.any() else np.nan for k, d in days.items()}
+    out = {}
+    for k, d in days.items():
+        r = days[ref][common]
+        out[k] = dict(n_common=int(common.sum()), delay_median=med[k], sooner_than_ref=med[ref] - med[k],
+                      first_vs_ref=float(np.mean(d[common] < r)) if common.any() else np.nan,
+                      tie_vs_ref=float(np.mean(d[common] == r)) if common.any() else np.nan)
+    return out
+
+
+__all__ = ["summarise", "mcnemar", "paired_delay", "common_delays"]

@@ -123,3 +123,47 @@ def test_alarms_and_window_max():
     assert ed.alarms(M, 10, w)["late"][0] == 3 and ed.alarms(M, 60, w)["all"][0] == np.inf
     mx = ed.window_max(M, {"early": (1, 2), "all": (1, 5)})
     assert mx["early"][0] == 5 and mx["all"][0] == 50
+
+
+# --------------------------------------------------------------------------- Extension 3: self-exciting plug-in
+def test_selfexcite_valid_and_predictable():
+    rng = np.random.default_rng(13)
+    Z = rng.choice(3, size=(5, 300), p=[0.8, 0.15, 0.05])
+    f = lambda z: ed.selfexcite_q(z, P, delta=0.9, lam=0.99)
+    q = f(Z)
+    _valid(q)
+    np.testing.assert_allclose(q[:, 0], np.broadcast_to(P, (5, 3)), rtol=1e-12)   # nothing observed yet: bet p
+    for t in (0, 1, 150, 299):                                                     # q_s for s <= t ignores Z_t
+        Z2 = Z.copy()
+        Z2[:, t] = (Z2[:, t] + 1) % 3
+        np.testing.assert_array_equal(f(Z2)[:, :t + 1], q[:, :t + 1])
+
+
+def test_selfexcite_shrinks_to_p():
+    Z = np.random.default_rng(14).choice(3, size=(2, 400), p=[0.7, 0.2, 0.1])
+    q = ed.selfexcite_q(Z, P, kappa=1e12, kappa_r=1e12)
+    np.testing.assert_allclose(q, np.broadcast_to(P, (2, 400, 3)), atol=1e-6)
+
+
+def test_selfexcite_learns_clustering_not_noise():
+    from src import zbreaks
+    T = 4000
+    Zc = zbreaks.clustered_Z(20, T, 0, pi_turb=0.4, seed=15)                      # clustered from day 1
+    q, fit = ed.selfexcite_q(Zc, P, delta=0.9, lam=0.995, return_fit=True)
+    assert np.median(fit[:, -1, 1]) > 0.2                                          # learned b > 0
+    after = np.concatenate([np.zeros((20, 1), bool), Zc[:, :-1] >= 1], 1)
+    pi = q[..., 1] + q[..., 2]
+    assert pi[:, 500:][after[:, 500:]].mean() > 2 * pi[:, 500:][~after[:, 500:]].mean()
+    Zn = np.random.default_rng(16).choice(3, size=(20, T), p=P)                   # iid null: b stays small
+    _, fn = ed.selfexcite_q(Zn, P, delta=0.9, lam=0.995, return_fit=True)
+    assert np.median(fn[:, -1, 1]) < 0.25 * np.median(fit[:, -1, 1])
+
+
+@pytest.mark.parametrize("name", ed.SELF_SINGLES[:1])
+def test_self_single_null_mean_is_t(name):
+    rng = np.random.default_rng(17)
+    n, T = 100_000, 60
+    M = ed.learned_path(name, rng.choice(3, size=(n, T), p=P), P)
+    for t in (1, 20, 60):
+        m = M[:, t - 1]
+        assert abs(m.mean() - t) <= 4 * m.std() / np.sqrt(n)
