@@ -1,68 +1,55 @@
-# Onboarding (for a coding agent)
+# Onboarding (start here)
 
-STATS 223 project: a Python replication of Dimitriadis & Hoga (2026), *Systemic Risk Surveillance* (arXiv:2601.08598), covering VaR, CoVaR and reverse CoVaR monitoring, plus an extension with e-detectors. Read `README.md` (setup, layout) and `REPLICATION.md` (results, deviations, commands) first, then `EXTENSION.md`.
+STATS 223 project: a Python replication of Dimitriadis & Hoga (2026), *Systemic Risk Surveillance* (arXiv:2601.08598), plus extensions with e-detectors and a catalogue of break scenarios. Read in this order: `README.md` (setup, layout), `REPLICATION.md`, `EXTENSION.md`, `SCENARIOS.md`.
 
 ## Status
-| part | state | branch | where |
-|---|---|---|---|
-| Replication (critical values, Tables 1–2, Figures 2–3, 5–6) | done, all checks PASS | `main`, `paul` | `REPLICATION.md` |
-| Extension 1: state oracle e-SR detector (exp 11, K = 1) | done, written up | `main`, `paul` | `EXTENSION.md` § 1 |
-| Extension 2: model oracle, knows β_post but not t* (exp 12) | done, written up | `edet-oracle` (local, not pushed) | `EXTENSION.md` § 2 on that branch |
-| Extension 3: band mixture, the first realistic e-detector (exp 13) | single scenario done, **awaiting review** | `edet-mixture` (local, not pushed) | `experiments/13_band_mixture_k1.py` |
-
-`edet-mixture` is branched from `edet-oracle`. Neither branch is merged into `main`/`paul` yet. The local worktrees are `~/stats223-w1` (`edet-oracle`) and `~/stats223-power` (`edet-mixture`), each with its own `.venv`. Check that `import src` resolves to the worktree you are in.
-
-### Extension 2: model oracle (exp 12)
-Each day it runs a second GARCH/DCC filter with the post-break parameters and bets that model's band probabilities. One predictable rule applies in every world, so it is a genuine e-detector. γ is calibrated by simulation (0.9-quantile of the window max, B = 5000, seed 2027).
-- It gets no head start: the pre-break bet costs KL ≈ 0.022 nats/day, so M_t* ≈ 1/KL ≈ 50 whatever t* is. The state oracle's late-break edge is therefore mostly the head start.
-- At 10% size it beats theirs everywhere. Paired delays are 45–50 days shorter for t* ≤ 700. Doob's γ = n/ι is 1.9–2.9× too high, giving size 1–6%.
-
-### Extension 3: band mixture (exp 13)
-It uses only the 0/1 misses, the same information as theirs: an average of G = 23 constant-bet SR detectors on a grid of miss-rate multipliers, r_v ∈ {0.7, 1, 1.25, 1.5, 2, 3} × r_c ∈ {1, 1.5, 2, 3} without (1, 1) (`src/edetectors.py`: `band_q`, `band_grid`, `e_sr_mixture`). The thresholds come from i.i.d. null bands (B = 20,000, seed 2027).
-
-Results for t* = 400, β_post = 0.85, α = β = 0.95 (`data/derived/exp13_t400_b085_a0.95_*.csv`). Checks Cov, H, J and Bound all PASS. The calibrated γ is ≈ 3850, and the default γ = 10⁴ gives size ≈ 3%.
-
-| detector | median delay | rejection |
+| part | state | where |
 |---|---|---|
-| theirs | 174 | 0.995 |
-| mixture, γ = 10⁴ | 156 | 0.998 |
-| mixture, calibrated | 126 | 1.000 |
-| grid oracle g* = (2, 2), calibrated | 120 | 1.000 |
-| model oracle (exp 12), calibrated | 110 | 1.000 |
-| state oracle (exp 11) | 94 | 1.000 |
+| Replication (critical values, Tables 1–2, Figures 2–3, 5–6) | done, all checks PASS | `REPLICATION.md` |
+| Ext 1: state oracle (exp 11) | done | `EXTENSION.md` § 1 |
+| Ext 2: learned e-detectors (exp 12, 12a) | done | `EXTENSION.md` § 2 |
+| Ext 3: model oracle (exp 12b), band mixture (exp 13) | model oracle done; band mixture one scenario only | `EXTENSION.md` § 3 |
+| Ext 4: break scenarios (exp 14–17) | every scenario screened with a verdict; path sets cached for the paper's break, exp 14, contagion and spillover | `SCENARIOS.md` |
 
-Learning cost: the median gap log M^(g*) − log M_mix at the alarm is 0.66, against the bound log G = 3.14.
+## Next steps
+1. **Tidy the scenarios.** One registry (`src/scenarios.py`): scenario name → DGP and forecaster settings → a cached path set at t\* ∈ {0, 400, 700, 850, 950}, both levels, M = 2000, seed 2026. Move the regime simulator (in `experiments/15_clustering_screen.py`) into `src/dgp.py`. Pick the benchmark set from the `SCENARIOS.md` status table.
+2. **Evaluation harness.** Run any detector on any scenario's cached paths and report size, power and delay next to the scenario's evidence budget.
+3. **Detectors.** First the existing ones on every scenario (theirs with a = 0.5 / 1 / 0, the learned e-detectors, the oracles). Then new detectors where the table shows gaps: a learning version of the regime filter (timing failures) and a combined rate + timing detector.
+4. Smaller open items: exp 13 grid; the spillover path-set check P7 (mild joint-miss clustering, see `SCENARIOS.md` § Exp 16).
 
-## Next (only after approval)
-1. Run exp 13 `--grid`: β_post = 0.85 × t* ∈ {0, 400, 700, 800, 850, 900, 950, 1000}, plus t* = 0 × β_post ∈ {0.75, 0.80}, at both levels, with one threshold set per level. Produce `docs/img/exp13_power.png` and `figures/exp13_delays.png`, and write `EXTENSION.md` § 3 "Band mixture".
-2. Optional: a parameter mixture over β_post ∈ {0.75, …, 0.95}.
-3. Merge `edet-oracle` and `edet-mixture` into `main`/`paul` and push, only when asked.
+## Conventions that keep results replicable
+- **Same paths for every detector.** Paths come from `dgp.simulate_and_filter` with chunked `SeedSequence(seed)` (seed 2026) and `draw_dim = 11`, as in `power_sims`, so K = 1 runs share shocks with the paper-break caches and pre-break days are identical across scenarios.
+- **Caches are local.** `data/derived/` is git-ignored. Every cache name encodes its settings, and every scenario in `SCENARIOS.md` lists the command that regenerates it.
+- **Detectors work on bands.** `edetectors.categories(I_VaR, I_CoVaR)` gives Z ∈ {0, 1, 2}. A detector returns an SR path M_t; use `edetectors.alarms` and `edetectors.window_max` (windows `day1` = 1–1000, `matched` = 250–1000). Thresholds are calibrated on i.i.d. null bands (`src/ecalibrate.py`).
+- **New DGP options keep the defaults bit-identical** (golden-hash test in `tests/test_dgp.py`).
 
 ## Setup
 ```bash
 git clone --recurse-submodules https://github.com/pcreavin/stats223.git && cd stats223
 python3.13 -m venv .venv          # 3.14 not supported by numba/arch wheels
 .venv/bin/pip install -r requirements.txt && .venv/bin/pip install -e .
-.venv/bin/pytest -q               # R cross-checks skip if Rscript is missing
+.venv/bin/pytest -q
 ```
-R (4.3.1, `cd r && Rscript -e 'renv::restore()'`) is only needed for the application GARCH fit and the R cross-checks. Run R scripts from the repo root.
+In a new git worktree also run `git submodule update --init`, and `cd r && Rscript -e 'renv::restore()'` for the R cross-checks. R (4.3.1) is otherwise only needed for the application GARCH fit. Run R scripts from the repo root.
+
+**Known test failure:** `test_covar_true_t_vs_R` needs the R package `mvtnorm`, which is not in `r/renv.lock`. Adding it needs approval.
 
 ## Ground rules
 - `external/dh_replication` is the authors' code as a git submodule. **Read-only**: never edit it; call their functions from `r/xcheck_*.R` instead.
 - All paths go through `src/paths.py`. Outputs go to `data/derived/` and `figures/` (git-ignored). Figures meant for docs are copied to `docs/img/`.
-- Simulations are cached: `src/power_sims.get(t_star, beta_post, M, seed)` and `src/null_sims` persist to `data/derived/sims/`, and the exp 11 per-path alarms are in `data/derived/exp11/`. Reuse them rather than re-simulating. The default seed is 2026 (NumPy PCG64).
-- Experiments print *ours vs theirs* tables with PASS/FAIL. Keep that pattern, and smoke-test (`--smoke`, or small `--M`/`--B`) before a full run.
-- Work in milestones and stop for review between them. Scope each to about 1 hour of wall-clock time, with a runtime estimate up front. No unrequested refactors, polish or edits to unrelated experiments.
+- Reuse cached simulations (`src/power_sims`, `src/null_sims`, `data/derived/sims/`) rather than re-simulating.
+- Experiments print PASS/FAIL check tables. Keep that pattern, and smoke-test (`--smoke`, or small `--M`/`--B`) before a full run.
+- Work in milestones of about 1 hour and stop for review between them, with a runtime estimate up front. No unrequested refactors or edits to unrelated experiments.
 - Commit messages: short imperative subject. No `Co-Authored-By` or AI attribution lines. Don't push unless asked.
-- Write-ups follow the style of `REPLICATION.md`/`EXTENSION.md`: tables plus terse findings bullets.
+- Docs: keep to the five files above. Write-ups use tables plus terse findings bullets.
 
 ## Key modules
 | file | what |
 |---|---|
-| `src/detectors.py` | UC and Gini detectors (numba) |
-| `src/critical_values.py` | Algorithm 1 threshold selection |
-| `src/dgp.py` | DCC-GARCH-t DGP; can return true conditional sd/correlation and, on `edet-oracle`, extra filters with other parameters |
-| `src/monitoring.py` | monitoring loop / Joint detector |
+| `src/detectors.py`, `src/critical_values.py`, `src/monitoring.py` | the paper's UC and Gini detectors (numba), Algorithm 1 thresholds, monitoring / Joint detector |
+| `src/dgp.py` | DCC-GARCH-t DGP and forecast filter. Optional breaks: `beta_post`, `alpha_post`, `omega_post`, `dcc_break`, `rho_post` (contagion), `spill_kappa` (spillover); `return_true` gives the true sd and correlation; `alt_filters` runs extra forecast filters |
+| `src/power_sims.py`, `src/null_sims.py`, `src/sims_io.py` | cached path sets |
+| `src/oracle.py` | true band probabilities q_t (state oracle, spillover-aware) and the model oracle |
+| `src/edetectors.py` | e-SR detector, mixtures (`e_sr_mix`, `e_sr_mixture`), learned bets (rate, plug-in, cluster, combined), band grid, alarm helpers |
+| `src/ecalibrate.py`, `src/evaluation.py` | threshold calibration on null bands; paired comparison statistics |
 | `src/their_*.py` | loaders for their stored `.rds` results |
-| `src/oracle.py` | band probabilities q_t (Gauss–Legendre quadrature): state oracle; model oracle on `edet-oracle` |
-| `src/edetectors.py` | joint three-band e-SR detector; window max/alarm helpers; band mixture on `edet-mixture` |

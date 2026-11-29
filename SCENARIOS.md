@@ -186,7 +186,7 @@ Checks: 154 PASS, 0 FAIL. They cover:
 - the miss rate rises as u falls
 
 ## Exp 16: contagion and spillover
-*Merged from `exp16-contagion` (`docs/exp16_scenarios.md`, plus the level-free rerun and path-set diagnostics in that worktree's `data/derived/`). Not re-run on this branch.*
+*Run in the `exp16-contagion` worktree (code: `experiments/16_contagion_break.py`, `16b_spillover_break.py`).*
 
 All scenarios: K = 1 (sector X + one bank), DCC-GARCH-t (ν = 5), forecasts = filter with the true pre-break parameters (no estimation). Draws as `power_sims` (draw_dim 11, chunk 500, seed 2026), so pre-break days equal the paper-break and Milestone B null paths bit for bit. Evidence = nats per 1000 post-break days (break at day 0). An alarm needs about log γ ≈ 8.7.
 
@@ -242,7 +242,7 @@ Realised joint rate on the cached ρ_post 0.9 paths, t* = 0: 1.37× at both leve
 - **Regenerate:** screen `.venv/bin/python experiments/16b_spillover_break.py` (about 9 min); paths and diagnostics `--stage m2a`.
 
 ## Exp 17: forecaster (model-side) breaks, market unchanged
-*Merged from `exp17-forecaster-breaks` (`SCENARIOS_exp17.md`). Not re-run on this branch.*
+*Run in the `exp17-forecaster-breaks` worktree (code: `experiments/17_forecaster_breaks.py`).*
 `experiments/17_forecaster_breaks.py` (`data/derived/exp17_screen.csv`, `exp17_checks.csv`, `figures/exp17_screen.png`,
 `figures/exp17_gallery.png`).
 

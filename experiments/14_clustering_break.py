@@ -302,7 +302,7 @@ LABEL = {"mixture": "rate mixture (12 bets, day 1)", "theirs_a0.5": "theirs, a =
          "theirs_a1": "theirs, a = 1 (UC only)", "theirs_a0": "theirs, a = 0 (Gini only)"}
 STYLE = {"mixture": dict(color="#2a78d6", marker="s"), "theirs_a0.5": dict(color="#eb6834", marker="o"),
          "theirs_a1": dict(color="#1baf7a", marker="^"), "theirs_a0": dict(color="#eda100", marker="D")}
-GAMMA_REF, GAMMA_REF_SE = 6046.0, 119.0       # Sahil's day-1 gamma_hat at 0.95 (EXTENSION2_RESULTS.md)
+GAMMA_REF, GAMMA_REF_SE = 6046.0, 119.0       # Sahil's day-1 gamma_hat at 0.95 (EXTENSION.md § 2)
 FOOTNOTE = "t* = 0: theirs cannot alarm before day 250, so delays are not like-for-like"
 SMOKE2 = dict(cv_B=500, cal_B=2000, null_M=300)
 
