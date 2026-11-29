@@ -60,7 +60,8 @@ def _sha(out):
 def test_default_params_bit_identical(break_in_X):
     p = dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X)
     assert p == dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X, alpha_post=None,
-                              omega_post=None, dcc_break=True, rho_post=None)
+                              omega_post=None, dcc_break=True, rho_post=None,
+                              spill_kappa=None, spill_level=None)
     assert _sha(dgp.simulate_and_filter(3, p, np.random.default_rng(1))) == GOLDEN[break_in_X]
 
 
@@ -107,6 +108,59 @@ def test_rho_post_correlation_moves(rho_post):
     assert np.corrcoef(e[:, post, 0].ravel(), e[:, post, 1].ravel())[0, 1] == pytest.approx(rho_post, abs=0.03)
     # the filter (Qbar = 0.5) adapts only partly: forecast correlation rises but stays below the truth
     assert R[:, :t_star].mean() < R[:, post].mean() < Rt[:, post].mean() - 0.02
+
+
+@pytest.mark.parametrize("break_in_X", [False, True])
+def test_spill_none_bit_identical(break_in_X):
+    p = dgp.DGPParams(K=1, E=50, n=60, t_break=30, break_in_X=break_in_X, spill_kappa=None, spill_level=None)
+    assert _sha(dgp.simulate_and_filter(3, p, np.random.default_rng(1))) == GOLDEN[break_in_X]
+
+
+def test_spill_needs_level():
+    with pytest.raises(ValueError):
+        dgp.DGPParams(K=1, spill_kappa=2.0)
+
+
+def _spill(kappa, level=0.95, t_star=150, K=1):
+    return dgp.DGPParams(K=K, t_break=t_star, beta_post=0.7, dcc_break=False, break_in_X=True, spill_kappa=kappa,
+                         spill_level=level, **SMALL)
+
+
+def test_spill_pre_identical_sector_unchanged():
+    t_star = 150
+    null = dgp.DGPParams(K=2, t_break=SMALL["n"], **SMALL)
+    Y0, S0, R0, St0, Rt0 = dgp.simulate_and_filter(3, null, np.random.default_rng(7), return_true=True)
+    Y1, S1, R1, St1, Rt1 = dgp.simulate_and_filter(3, _spill(2.0, K=2), np.random.default_rng(7), return_true=True)
+    np.testing.assert_array_equal(Y0[:, :t_star], Y1[:, :t_star])
+    np.testing.assert_array_equal(S0[:, :t_star + 1], S1[:, :t_star + 1])
+    np.testing.assert_array_equal(R0[:, :t_star + 1], R1[:, :t_star + 1])
+    np.testing.assert_array_equal(Y0[..., 0], Y1[..., 0])                # sector: every day
+    np.testing.assert_array_equal(S0[..., 0], S1[..., 0])
+    np.testing.assert_array_equal(Rt0, Rt1)                              # true DCC keeps the unscaled eps
+    assert not np.allclose(Y0[:, t_star:, 1:], Y1[:, t_star:, 1:])
+
+
+@pytest.mark.parametrize("level", [0.9, 0.95])
+def test_spill_scales_bank_on_sector_stress_days(level):
+    t_star, kappa = 150, 2.0
+    null = dgp.DGPParams(K=1, t_break=SMALL["n"], **SMALL)
+    Y0, S0, _, St0, _ = dgp.simulate_and_filter(20, null, np.random.default_rng(3), return_true=True)
+    Y1, S1, _, St1, _ = dgp.simulate_and_filter(20, _spill(kappa, level, t_star), np.random.default_rng(3),
+                                                return_true=True)
+    eps_x = Y0[..., 0] / St0[..., 0]
+    hit = eps_x > dgp.var_unit(level, 5.0)
+    hit[:, :t_star] = False
+    assert hit.sum() > 50
+    # standardised bank shock: x kappa exactly on stress days after t*, unchanged otherwise
+    np.testing.assert_allclose(Y1[..., 1] / St1[..., 1], Y0[..., 1] / St0[..., 1] * np.where(hit, kappa, 1.0),
+                               rtol=1e-12)
+    # the scaled return feeds the bank's true GARCH, and the forecaster's sd equals the true sd
+    w, a, b = (0.1, 0.1, 0.7)
+    np.testing.assert_allclose(St1[:, 1:, 1] ** 2, w + a * Y1[:, :-1, 1] ** 2 + b * St1[:, :-1, 1] ** 2, rtol=1e-12)
+    np.testing.assert_allclose(S1[..., 1], St1[..., 1], rtol=1e-10)
+    # stress days coincide with sector VaR misses of the forecaster
+    iv = Y1[..., 0] > S1[..., 0] * dgp.var_unit(level, 5.0)
+    assert np.array_equal(iv[:, t_star:], (eps_x > dgp.var_unit(level, 5.0))[:, t_star:])
 
 
 def test_alpha_break_pre_identical_post_changed():

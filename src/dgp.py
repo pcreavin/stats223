@@ -9,6 +9,9 @@ replications, so the full (E + n)-day series is never stored. Conventions reprod
     (the DCC break still acts on the whole Q, including the X-bank correlations);
   * rho_post (optional, not in their code): the DGP's DCC target Qbar has off-diagonal rho_post (all pairs) for
     i > n_trans + E + t_break; the forecast filter keeps Qbar(rho);
+  * spill_kappa (optional, not in their code): for i > n_trans + E + t_break, on days with sector shock
+    eps_X > var_unit(spill_level) (a sector VaR miss at that level) every bank's return is multiplied by spill_kappa;
+    the scaled return feeds the banks' GARCH and the forecast filter; the true DCC keeps the unscaled eps;
   * eps_i = sqrt(nu / chi2_nu) * Z_i, Z_i ~ N(0, (nu-2)/nu * R_i) (mvtnorm::rmvt, one chi2 per day);
   * the forecast filter re-runs GARCH/DCC with the PRE-break parameters from sigma.sq[1,] = rnorm^2,
     eps[1,] = Y[1,]/sqrt(sigma.sq[1,]), Q_1 = Qbar; forecasts for out-of-sample days E+1..E+n are kept.
@@ -42,6 +45,12 @@ class DGPParams:
     omega_post: float | None = None   # post-break GARCH omega (None: omega_pre)
     dcc_break: bool = True            # False: DCC keeps dcc_pre after the break
     rho_post: float | None = None     # post-break off-diagonal of the DGP's Qbar (None: rho); the filter keeps rho
+    spill_kappa: float | None = None  # post-break: banks' returns x kappa on sector-stress days (None: off)
+    spill_level: float | None = None  # sector-stress day: eps_X > var_unit(spill_level, nu)
+
+    def __post_init__(self):
+        if self.spill_kappa is not None and self.spill_level is None:
+            raise ValueError("spill_kappa needs spill_level")
 
     @property
     def garch_post(self):
@@ -71,7 +80,8 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
     rho [M, n, K] (filtered correlation of X with bank k). `draw_dim` >= K+1 draws that many normal columns
     per day and uses the first K+1; since Z = L e with L lower-triangular, the first K+1 series then coincide
     exactly with the first K+1 series of a larger simulation that used the same draws. return_true=True also
-    returns the TRUE conditional sd [M, n, K+1] and correlation of X with bank k [M, n, K] of the DGP."""
+    returns the TRUE conditional sd [M, n, K+1] (banks: GARCH sd before any spill_kappa scaling) and correlation of
+    X with bank k [M, n, K] of the DGP."""
     d = p.K + 1
     dd = d if draw_dim is None else draw_dim
     if dd < d:
@@ -81,6 +91,7 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
     Qbar = _qbar(d, p.rho)
     Qbar_post = Qbar if p.rho_post is None else _qbar(d, p.rho_post)
     nu, scale = p.nu, np.sqrt((p.nu - 2) / p.nu)
+    spill_q = None if p.spill_kappa is None else var_unit(p.spill_level, p.nu)
 
     def norm(shape_m):
         return rng.standard_normal((shape_m, dd))[:, :d]
@@ -111,6 +122,8 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
         z = scale * np.einsum("mij,mj->mi", L, norm(M))
         eps = z * np.sqrt(nu / rng.chisquare(nu, M))[:, None]
         y = np.sqrt(s2) * eps
+        if spill_q is not None and i > i_break:
+            y[eps[:, 0] > spill_q, 1:] *= p.spill_kappa
 
         s = i - p.n_trans                          # 1-based index of the returned series
         if s < 1:
