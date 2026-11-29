@@ -356,7 +356,8 @@ def plot(smoke):
     axes[2, 0].legend(h, l, fontsize=7.5, frameon=False, loc="upper left")
     fig.text(0.5, 0.005, "K = 1, DCC-GARCH-t5 market unchanged; the bank switches to the flawed model at day 0. "
              "Evidence = expected log-growth of a betting detector per 1000 days (dotted: alarm threshold log γ ≈ "
-             "8.7; dashed: 20). Verdict from oracle and misses-only evidence (SCENARIOS.md).",
+             "8.7; dashed: 20). Where fewer than three lines show, they coincide (oracle ≈ UC: no timing "
+             "structure).",
              ha="center", fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.015, 1, 1))
     f = paths.FIGURES / f"exp17_screen{tag(smoke)}.png"
