@@ -43,3 +43,25 @@ def test_band_probs_equal_p_at_correct_forecasts(level):
     q = oracle.band_probs(a, b, rho, NU)
     np.testing.assert_allclose(q, np.broadcast_to(oracle.p_null(level), q.shape), atol=1e-8)
     assert oracle.kl(q, oracle.p_null(level)).max() < 1e-12
+
+
+@pytest.mark.parametrize("level", [0.9, 0.95])
+def test_band_probs_spill_vs_monte_carlo(level):
+    # sector miss a, spill threshold v (a < v and a > v both covered), bank scaled by kappa when T1 > v
+    rng = np.random.default_rng(21)
+    n, kappa, rho = 2_000_000, 2.0, 0.5
+    T = stats.multivariate_t(shape=[[1, rho], [rho, 1]], df=NU).rvs(n, random_state=rng)
+    v = stats.t.ppf(level, NU)
+    b = dgp.covar_c(rho, level, level, NU) * np.sqrt(NU / (NU - 2))
+    for a in (v, v - 0.2, v + 0.2):
+        hit = (T[:, 0] > a) & (T[:, 1] * np.where(T[:, 0] > v, kappa, 1.0) > b)
+        q = oracle.band_probs_spill(a, b, rho, NU, kappa, v)
+        se = np.sqrt(hit.mean() * (1 - hit.mean()) / n)
+        assert abs(q[2] - hit.mean()) < 4 * se, (a, q[2], hit.mean())
+        assert q[1] + q[2] == pytest.approx(stats.t.sf(a, NU), abs=1e-14)
+
+
+def test_band_probs_spill_kappa_one_is_band_probs():
+    a, b, r = _random_abr(20, seed=4)
+    np.testing.assert_allclose(oracle.band_probs_spill(a, b, r, NU, 1.0, 1.7), oracle.band_probs(a, b, r, NU),
+                               rtol=1e-12, atol=1e-15)
