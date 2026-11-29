@@ -88,7 +88,9 @@ Estimation error in the forecast model is deliberately excluded (Remark 3).
 |---|---|
 | Python replication: critical values, Tables 1–2, Figures 2–3, 5–6 | done, all checks PASS (`REPLICATION.md`) |
 | Extension 1: oracle e-SR detector, K = 1 | done (`EXTENSION.md`) |
-| Extension 2: learned e-detectors | in progress (§ 6 below) |
+| Extension 2: learned e-detectors | done (§ 6 below; `EXTENSION2_RESULTS.md`) |
+| Extension 3: self-exciting plug-in bet, clustering-only break | done (§ 7 below; `EXTENSION3_RESULTS.md` §§ 1–3) |
+| Extension 4: monitoring with no end date | done (§ 8 below; `EXTENSION3_RESULTS.md` § 4) |
 
 ### Replication results
 - **Exact checks:** the detectors and threshold selection match the authors' unchanged R functions to about 6e-15.
@@ -110,7 +112,10 @@ Estimation error in the forecast model is deliberately excluded (Remark 3).
 | `src/monitoring.py` | normalised paths, run lengths, Joint detector |
 | `src/null_sims.py`, `src/power_sims.py`, `src/sims_io.py` | cached simulations, seed 2026, common random numbers |
 | `src/oracle.py` | true band probabilities (Gauss–Legendre quadrature) |
-| `src/edetectors.py` | e-SR detectors (oracle plus the learned ones from Extension 2) |
+| `src/edetectors.py` | e-SR detectors: oracle, the learned bets of Extension 2, the self-exciting plug-in of Extension 3, block-wise state |
+| `src/ecalibrate.py`, `src/evaluation.py` | calibrated γ̂; paired statistics and common-path delays |
+| `src/zbreaks.py` | breaks simulated directly on Z_t (clustering-only, rate) |
+| `src/forever.py` | monitoring with no end date: block-wise runs, ARL calibration |
 
 ### Ground rules (`ONBOARDING.md`)
 - `external/dh_replication` is read-only.
@@ -237,7 +242,7 @@ have a miss in the previous 20 days, which would remove the contrast between the
 Hyperparameters are tuned before evaluation, on a separate seed (7), the scenario t* = 400 and β_post = 0.85, and the
 null. They are then frozen.
 
-### Early results (rough: 2000 null paths at α = β = 0.95, not yet the M2 calibration)
+### Early results (rough, superseded by the M2 calibration in `EXTENSION2_RESULTS.md` § 3)
 | detector | size with γ = 10,000 | γ̂ for 10% (matched) | γ̂ for 10% (day 1) |
 |---|---|---|---|
 | rate | 5.2% | ≈ 5,200 | ≈ 5,600 |
@@ -255,7 +260,7 @@ null. They are then frozen.
 | M1: learned bets plus tests | **done** |
 | M2: calibration and tuning | **done**: tuned on seed 7 (plug-in and cluster λ = 0.99, κ = 50, h = 1); γ̂ from 20,000 null paths; 96/96 out-of-sample size checks PASS |
 | M3: power comparison on the paper's break grid | **done**; full results, tables and figures in **`EXTENSION2_RESULTS.md`** |
-| M4: write-up into `EXTENSION.md` | not done (`EXTENSION2_RESULTS.md` is the stand-alone version) |
+| M4: write-up | **done** as the stand-alone `EXTENSION2_RESULTS.md` (not merged into `EXTENSION.md`) |
 
 **Headline (α = β = 0.95; e-detectors may alarm from day 1, theirs from day 250):**
 - At the same 10% false-alarm rate, learned e-detectors beat their Joint detector:

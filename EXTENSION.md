@@ -1,5 +1,10 @@
 # Extension: e-detectors for systemic risk surveillance
 
+> **Update.** This file covers Extension 1 (the oracle at γ = 10,000). Later results:
+> - [EXTENSION2_RESULTS.md](EXTENSION2_RESULTS.md): learned e-detectors. § 4.1b there reruns the oracle at the same
+>   threshold as the learned detectors; at that threshold it is a proper benchmark and beats them all.
+> - [EXTENSION3_RESULTS.md](EXTENSION3_RESULTS.md): a clustering bet and monitoring with no end date.
+
 ## 1. Time-varying oracle (K = 1)
 An upper benchmark: a joint e-Shiryaev–Roberts detector that bets the *true* conditional band probabilities, run on the same Section 3.4 break paths as their Joint detector (common random numbers; K = 1, M = 2000, break_in_X = TRUE).
 
