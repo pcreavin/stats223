@@ -494,6 +494,8 @@ Only this one scenario has been run; the grid (`--grid`) and a write-up of the f
 ## 4. Break scenarios (exp 14–17)
 Which failures can any detector see? A catalogue of breaks, each calibrated and given an evidence budget (expected log-growth of a betting detector, nats per 1,000 days; an alarm needs about 8.7) with a verdict from *too difficult* to *comfortable*. Full tables, stories and commands are in [SCENARIOS.md](SCENARIOS.md).
 
+![The paper's break (rate failure) vs the exp 14 timing break on the same shocks](docs/img/exp14_vs_original.png)
+
 - Rate (UC) failures become detectable once moderate: sector misses about 1.5× nominal (understated risk) or bank losses on stress days about 1.75× larger (spillover).
 - Timing (IID) failures with the miss rate held at nominal are mostly too difficult; only strong, long calm/turbulent regimes are feasible.
 - Dependence-only breaks (correlation contagion) are provably too difficult for K = 1: the joint-miss rate can rise at most about 1.65×.

@@ -98,6 +98,8 @@ Takeaways:
 | **regimes ×10, 100 days** | **9.7** | 23.2 | **feasible** |
 | slow EWMA 0.97 / 0.99 / static | 0.6 / 0.9 / 1.2 | 5.7 / 5.1 / 5.0 | too difficult |
 
+![Exp 15: evidence per clustering setup and lag profiles](docs/img/exp15_screen.png)
+
 **Findings**
 - **GARCH-parameter breaks at a nominal rate are too difficult or hard.** Making shocks sharper gives short bursts; making memory longer gives long but faint clusters. Combining both reaches an oracle ceiling of 10–13 nats, but a misses-only detector gets only about 4.
 - **A slow forecaster is too difficult in this market.** Even a static VaR gets only about 4–6 oracle nats. The pre-break GARCH(0.1, 0.7) has little volatility-of-volatility (persistence 0.8), so ignoring volatility dynamics costs little information once the rate is calibrated. This would change in a more persistent market, but this market is fixed by the paper's design.
@@ -125,6 +127,8 @@ Evidence per 1,000 days (break at day 0), joint-tuned:
 | ×15, 100 days | 24 / 32 | 10.3 / 14.4 | 12.4 / 17.0 | 23.0 / 27.9 | 25.3 / 31.2 | feasible / feasible |
 | ×20, 50 days | 33 / 48 | 8.3 / 14.7 | 11.2 / 17.1 | 28.0 / 34.6 | 30.3 / 36.5 | feasible / feasible |
 | **×20, 100 days** | 33 / 44 | 11.1 / 15.8 | **13.4 / 19.8** | 23.5 / 32.0 | 26.1 / 34.2 | **feasible / feasible** |
+
+![Exp 15b: evidence per regime setup (simple misses-only, regime filter, oracle) and dose-response](docs/img/exp15b_regime.png)
 
 Findings:
 - **Holding the joint rate at nominal costs little.** It removes the 0.4–2.8 nats of UC evidence, and the timing evidence falls by about 1–2.5 nats for every bettor. The regime break is now a clean timing-only (IID) scenario.
@@ -162,6 +166,8 @@ Checks: 169 PASS, 1 FAIL of 170.
 | regimes ×20: best misses-only | 20.3 / 20.5 | 21.3 / 21.9 | 23.4 / 23.9 |
 
 (Exact sector miss rates differ slightly between markets.)
+
+![Exp 15c: evidence vs the rate shortfall, with and without regimes](docs/img/exp15c_combined.png)
 
 Findings:
 - **The rate and timing evidence roughly add.** The oracle with a shortfall ≈ timing-only oracle + rate-only evidence + about 1 nat. Even at u = 0.85, 77–91% of the oracle evidence is still timing.
@@ -316,6 +322,8 @@ Realised joint rate on the cached ρ_post 0.9 paths, t* = 0: 1.37× at both leve
 | 4 thin tails | ν 7 | 0.93 | 1.28 | 0.99 / 1.12 | 0.3 | 0.3 | 0.3 | too difficult |
 | | ν 10 | 0.90 | 1.54 | 0.99 / 1.17 | 0.7 | 0.8 | 0.7 | too difficult |
 | | Gaussian | 0.87 | 2.25 | 0.98 / 1.04 | 2.5 | 2.5 | 2.5 | too difficult |
+
+![Exp 17: evidence vs strength for each forecaster break](docs/img/exp17_screen.png)
 
 **Findings**
 - **These are pure rate (UC) breaks: oracle ≈ UC ≈ misses-only in every scenario except "ignores the link".**
