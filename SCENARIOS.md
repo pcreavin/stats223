@@ -29,8 +29,11 @@ A catalogue of the ways we break the forecasting model, so that any detector (th
 | Calm/turbulent regimes, one market (exp 15c, below) | IID | as above; the bank (not the market) recalibrates per level | screen only | see exp 15c |
 | Regimes + rate shortfall (exp 15c, below) | IID + UC | turbulent markets and a bank whose recalibration falls short | screen only | see exp 15c |
 | Correlation contagion (exp 16) | UC, joint band only | correlations rise in a crisis | cached on `exp16-contagion` (ρ_post 0.9, t\* ∈ {0, 400, 700, 850, 950}, both levels) | **too difficult** (proven ceiling) |
-| Spillover (exp 16) | UC, joint band only | the bank loses far more on sector-stress days (fire sales, funding runs) | screen done on `exp16-contagion`; path sets next | κ 1.25 too difficult → κ ≥ 2–2.5 comfortable |
-| Understated risk, VaR-only understatement, ignoring the systemic link, Gaussian tails (exp 17) | UC (some mixed) | flaws in the bank's own model | in progress (`exp17-forecaster-breaks`) | – |
+| Spillover (exp 16b) | UC, joint band only | the bank loses far more on sector-stress days (fire sales, funding runs) | cached on `exp16-contagion`: κ ∈ {1.5, 1.75, 2.5}, t\* ∈ {0, 400, 700, 850, 950}, both levels (diagnostics under review) | feasible from κ 1.5 (0.90) / 1.75 (0.95); comfortable from κ 2 (0.90) / 2.5 (0.95) |
+| Understated risk, VaR and CoVaR × u (exp 17) | UC, both bands | the bank's model understates risk (short estimation window, optimistic calibration) | screen only (`exp17-forecaster-breaks`) | feasible at u ≤ 0.8, comfortable at u = 0.7 (both levels) |
+| Understated VaR only, × u (exp 17) | UC, mainly sector | the sector VaR model understates risk; the CoVaR model is right | screen only | same as above, within 0.7 nats |
+| Ignores the systemic link, ρ̂ shrunk to 0 (exp 17) | UC, joint only | the bank models its own risk, not how it moves with the system | screen only | feasible at 0.90 (ρ̂ = 0 only), too difficult at 0.95 |
+| Thin tails, bank assumes t₇ / t₁₀ / Gaussian (exp 17) | UC, mixed directions | Gaussian / RiskMetrics models in a fat-tailed market | screen only | **too difficult** (≤ 3.6 nats) |
 
 ## Summary for slides
 | break | real-world story | failure type | verdict |
@@ -43,13 +46,17 @@ A catalogue of the ways we break the forecasting model, so that any detector (th
 | Calm/turbulent regimes | risk-on/off, COVID, tariff shocks | timing | feasible, only for big swings (turbulent volatility about 4× calm) |
 | Correlation contagion | bank and sector move together in a crisis | rate (joint crashes) | too difficult: correlation alone cannot raise joint crashes enough |
 | Spillover | the bank loses far more on sector-stress days | rate (joint crashes) | easy once strong (feasible from about 1.75× losses on stress days) |
-| Model-side flaws | understated risk, ignored systemic link, Gaussian tails | rate (some mixed) | in progress |
+| Understated risk | the bank's model understates risk across the board | rate | feasible at 20% too low, comfortable at 30% too low |
+| Ignores the systemic link | the bank models its own risk, not how it moves with the system | rate (joint crashes) | too difficult, unless it assumes no link at all (then feasible at 0.90 only) |
+| Gaussian (thin-tailed) model | normal-distribution models in a fat-tailed market | mixed: own misses too few, joint crashes too many | too difficult (the two bands fail in opposite directions) |
+| Regimes + understatement | turbulent markets and a bank whose recalibration falls short | rate + timing | feasible together although neither part is alone (×5 regimes, 15% too low) |
 
 Takeaways:
-- Rate failures are easy to detect. Timing failures are mostly too difficult when the miss rate is held at nominal.
+- Rate failures become detectable once moderate (misses about 1.5× nominal, or bank losses on stress days about 1.75× bigger). Timing failures are mostly too difficult when the miss rate is held at nominal.
 - Clustering is only detectable when it is extreme and long-lasting (distinct calm and crisis regimes).
 - A bank that recalibrates to pass a miss-count backtest can hide most dynamic failures.
-- Systemic risk is detectable only when the bank's own losses get worse under sector stress, not when correlation rises alone.
+- Systemic risk is detectable only when the bank's own losses get worse under sector stress, not when correlation rises alone, or when the bank underestimates the link only partly.
+- A Gaussian risk model can slip through: its own VaR looks conservative while joint crashes are underestimated.
 
 ## Exp 15: clustering screen (rate held at nominal)
 `experiments/15_clustering_screen.py` (`data/derived/exp15_screen.csv`, `figures/exp15_screen.png`, `figures/exp15_gallery.png`). Long paths: 400 × 5,000 days, first 100 dropped; oracle on 200 × 1,000 days. Columns:
@@ -131,33 +138,6 @@ Checks: 169 PASS, 1 FAIL of 170.
 - Rechecked on two new sets of 400 × 2,000 days: z = −1.67 and −0.25, so it was chance.
 - Also passing: H4, the filter with no regime effect, gives about 0 growth (−0.05 ± 0.04 and −0.00 ± 0.02). H1–H2: filter ≤ regime-known ≤ oracle in every row. H3: the filter is calibrated.
 
-## Exp 16: contagion and spillover (from the `exp16-contagion` session; not re-run here)
-**Correlation contagion** (ρ 0.5 → 0.9 after t\*, sector untouched).
-- **The evidence is tiny for three compounding reasons:**
-  - the forecaster's correlation filter catches up from 0.5 to about 0.62
-  - correlation alone can only raise the joint rate so far
-  - all of the evidence lands in the rare joint band
-- **A hard ceiling.** If the sector's and the bank's own distributions are unchanged, P(joint) ≤ P(bank > CoVaR threshold):
-  - 0.95: 0.409%, 1.64× nominal, at most 0.45 nats per 1,000 days
-  - 0.90: 1.693%, 1.69×, at most 2.26 nats
-  - This holds for any dependence-only break: any ρ, copula or forecaster. The session reproduced the ceiling exactly.
-- **Realised budgets:** at most 0.73 nats (0.90) and 0.15 (0.95), so **too difficult**. More banks would raise the ceiling at most K-fold.
-
-**Spillover.** On sector-stress days the bank's return is multiplied by κ. The sector is untouched; the scaled return also feeds the bank's GARCH, so the forecaster tracks the bank's volatility but cannot anticipate κ.
-- Evidence (oracle ≈ rate-only; the true joint probability barely varies day to day, so this is a pure rate break in the joint band). 200 × 5,000 days, break at day 0. "P" = P(bank miss | sector miss); evidence is UC / oracle in nats per 1,000 days:
-
-| κ | 0.90: P, evidence | 0.95: P, evidence |
-|---|---|---|
-| 1.25 | 17%, 2.5 / 2.6 | 10%, 1.1 / 1.1 |
-| 1.5 | 25%, 9.4 / 9.5 | 17%, 4.6 / 4.6 |
-| 1.75 | 32%, 18.3 / 18.6 | 23%, 9.8 / 9.8 |
-| 2 | 38%, 28.0 / 28.3 | 30%, 16.3 / 16.1 |
-| 2.5 | 47%, 45.6 / 46.3 | 41%, 29.1 / 29.1 |
-| 3 | 54%, 59.9 / 60.8 | 49%, 40.4 / 40.3 |
-
-- **Pending in that session:** make the stress trigger level-free (the sector shock in its worst 10%, for both levels, so one market serves both). Then path sets for κ ∈ {1.75, 2.5}, optionally 1.5.
-- **Pairing:** spillover is the pure-rate counterpart to the regime break, which is pure timing.
-
 ## Exp 15c: regimes as one market, and the combined (rate + timing) scenario
 `experiments/15c_regime_one_market.py` (`data/derived/exp15c_screen.csv`, `exp15c_checks.csv`, `figures/exp15c_combined.png`).
 
@@ -204,3 +184,199 @@ Checks: 154 PASS, 0 FAIL. They cover:
 - filter ≤ regime-known ≤ oracle
 - the filter is calibrated
 - the miss rate rises as u falls
+
+## Exp 16: contagion and spillover
+*Merged from `exp16-contagion` (`docs/exp16_scenarios.md`, plus the level-free rerun and path-set diagnostics in that worktree's `data/derived/`). Not re-run on this branch.*
+
+All scenarios: K = 1 (sector X + one bank), DCC-GARCH-t (ν = 5), forecasts = filter with the true pre-break parameters (no estimation). Draws as `power_sims` (draw_dim 11, chunk 500, seed 2026), so pre-break days equal the paper-break and Milestone B null paths bit for bit. Evidence = nats per 1000 post-break days (break at day 0). An alarm needs about log γ ≈ 8.7.
+
+### Correlation-only contagion: **too difficult**
+**Story.** In a crisis, correlations rise. The sector's own risk is unchanged, so its VaR stays correct, but the bank's loss given sector distress (CoVaR) is underestimated.
+
+**Parameters.** After t*, the true DCC target Q̄ off-diagonal goes 0.5 → ρ_post. DCC (0.1, 0.7) and GARCH are unbroken: `DGPParams(beta_post=0.7, dcc_break=False, break_in_X=True, rho_post=ρ_post)`.
+
+| level | ρ_post | joint × nominal (oracle mean q) | true ρ / forecast ρ̂ | UC evidence | oracle evidence | ceiling |
+|---|---|---|---|---|---|---|
+| 0.90 | 0.65 / 0.8 / 0.9 | 1.16 / 1.30 / 1.36 | 0.64/0.54, 0.80/0.58, 0.90/0.62 | 0.14 / 0.47 / 0.66 | 0.15 / 0.51 / 0.73 | 2.26 |
+| 0.95 | 0.65 / 0.8 / 0.9 | 1.17 / 1.29 / 1.33 | same | 0.03 / 0.10 / 0.13 | 0.04 / 0.11 / 0.15 | 0.45 |
+
+Realised joint rate on the cached ρ_post 0.9 paths, t* = 0: 1.37× at both levels; per t* within 1.35–1.44×. ρ_post 0.65 / 0.8 use 500 paths, ρ_post 0.9 uses 2000.
+
+- **Ceiling.** With unchanged marginals, P(joint) ≤ P(bank > c) = t₅.sf(c·√(5/3)), with c from ρ̂ = 0.5. At 0.95: c = 3.283, 0.409%, 1.64×, 0.45 nats. At 0.90: c = 2.245, 1.693%, 1.69×, 2.26 nats. Reproduced numerically (check C10), and `band_probs` at ρ = 0.9995 reaches it. No dependence-only break (copula, tail dependence, frozen ρ̂) can clear log γ for K = 1.
+- **Signature.** Sector VaR misses are identical to the null path by path (0 differing cells), and their rate is nominal. Joint misses rise only to about 1.37×. The forecaster's DCC filter closes a third of the correlation gap (ρ̂ ≈ ⅔·0.5 + ⅓·ρ_post).
+- **Joint misses anti-cluster** at 0.90: lag-1 ratio 0.75 ± 0.05, lag-2 0.84 ± 0.05 (t* = 0). VaR lag ratios are 1 within SE.
+- **Checks:** 75 PASS, 0 FAIL, 10 INFO (`data/derived/exp16_checks.csv`).
+- **Cached paths:** `exp16_K1_a{0.9,0.95}_rp0.9_t{0,400,700,850,950}_M2000_n1000_E5001_s2026`.
+- **Regenerate:** `.venv/bin/python experiments/16_contagion_break.py --stage m1` (about 5 min).
+
+### Bank-exposure spillover
+**Story.** The bank's exposure to the sector grows (fire sales, funding runs, as in 2008), so on days the sector is hit, the bank's losses are much worse than its model says. The sector is untouched, so sector misses stay nominal and all the evidence is in the joint band.
+
+**Parameters.** After t*, on stress days the bank's return is multiplied by κ. A stress day is one where the sector's true standardised shock is above its 90% quantile (worst 10% of days), for both monitoring levels, so one market serves both (commit `eb5080c`; the first screen used each level's own VaR quantile): `DGPParams(beta_post=0.7, dcc_break=False, break_in_X=True, spill_kappa=κ, spill_level=0.9)`. The scaled return feeds the bank's GARCH, so the forecaster's σ̂_bank equals the true σ_bank. The true DCC keeps the unscaled shocks. The oracle is `oracle.oracle_q(..., spill=(κ, level))`.
+
+**Screen.** Break at day 0, 200 paths × 5000 days (first 100 dropped), common random numbers across κ.
+
+| level | κ | joint × nominal | P(bank miss \| sector miss) (static) | UC evidence | oracle evidence | verdict |
+|---|---|---|---|---|---|---|
+| 0.90 | 1.25 | 1.74 | 0.174 (0.175) | 2.5 | 2.6 | too difficult |
+| 0.90 | 1.5 | 2.52 | 0.251 (0.252) | 9.4 | 9.5 | feasible |
+| 0.90 | 1.75 | 3.21 | 0.320 (0.321) | 18.3 | 18.6 | feasible |
+| 0.90 | 2 | 3.83 | 0.382 (0.381) | 28.0 | 28.3 | comfortable |
+| 0.90 | 2.5 | 4.75 | 0.474 (0.473) | 45.6 | 46.3 | comfortable |
+| 0.90 | 3 | 5.39 | 0.538 (0.537) | 59.9 | 60.8 | comfortable |
+| 0.95 | 1.25 | 2.05 | 0.103 (0.102) | 1.1 | 1.1 | too difficult |
+| 0.95 | 1.5 | 3.32 | 0.166 (0.166) | 4.6 | 4.6 | too difficult |
+| 0.95 | 1.75 | 4.68 | 0.234 (0.233) | 9.8 | 9.8 | feasible |
+| 0.95 | 2 | 6.01 | 0.301 (0.297) | 16.3 | 16.1 | feasible |
+| 0.95 | 2.5 | 8.20 | 0.411 (0.405) | 29.1 | 29.1 | comfortable |
+| 0.95 | 3 | 9.84 | 0.493 (0.485) | 40.4 | 40.3 | comfortable |
+
+- **The sector is untouched.** Its VaR rate is nominal (z = +0.9 / −0.3). At 0.90, stress days equal sector-miss days exactly; at 0.95 they are a superset of them. κ = 1 is bit-identical to the unbroken DGP.
+- **No catch-up.** The forecaster's ρ̂ moves only 0.494 → 0.500, so the realised P(bank | sector) equals the static closed form (ρ̂ = 0.5) to within 1–2%. σ̂_bank can't catch up, because the true variance runs the same recursion on the same scaled returns.
+- **No "hard" region.** The oracle evidence is within about 1–2% of the UC evidence: q_t barely varies, since σ cancels and ρ̂ ≈ ρ. The verdict therefore jumps from "too difficult" to "feasible" between neighbouring κ.
+- **Evidence agrees with the analytic band KL** at the realised joint rate (S5), and with your table: 20% → 7.0 / 4.4, 30% → 16.2 / 15.4.
+- **Checks:** 72 PASS, 1 FAIL. The failure was S4 at κ = 1 (oracle ≥ UC with a 1e-9 tolerance on values that are zero to rounding, 1e-13 vs 1e-8). With the tolerance set to 1e-6, all 14 points pass (`data/derived/exp16_spill_screen_checks.csv`).
+- **Level-free rerun:** the table above is from the first screen. After the switch to the level-free stress day, 0.90 is unchanged by construction and the 0.95 evidence moves by at most 0.1 nats (oracle: 1.1, 4.5, 9.8, 16.1, 29.1, 40.4 for κ = 1.25–3).
+- **Cached paths:** `exp16_spill_K1_a{0.9,0.95}_kap{1.5,1.75,2.5}_sl0.9_t{0,400,700,850,950}_M2000_n1000_E5001_s2026`.
+- **Path-set diagnostics** (`exp16_spill_checks.csv`): 187 PASS, 17 FAIL, 6 INFO. All 17 failures are P7, the "no timing structure" check (joint lag ratios within 3 SE of 1). Joint misses cluster mildly (lag 1 about 1.1–1.3), plausibly because the scaled bank return also raises the bank's GARCH variance on the following days. The spillover-aware oracle reproduces the lag ratios (P9) and adds only about 1% over UC. Under review in that session.
+- **Regenerate:** screen `.venv/bin/python experiments/16b_spillover_break.py` (about 9 min); paths and diagnostics `--stage m2a`.
+
+## Exp 17: forecaster (model-side) breaks, market unchanged
+*Merged from `exp17-forecaster-breaks` (`SCENARIOS_exp17.md`). Not re-run on this branch.*
+`experiments/17_forecaster_breaks.py` (`data/derived/exp17_screen.csv`, `exp17_checks.csv`, `figures/exp17_screen.png`,
+`figures/exp17_gallery.png`).
+
+**Setup:**
+- The DCC-GARCH-t5 market keeps the pre-break parameters throughout. Up to day 0 the bank's forecasts come from
+  the true-parameter filter. After the 5,001-day burn-in that filter reproduces the true σ and ρ exactly (check C4).
+- At day 0 the bank switches to a flawed model. Only the VaR and CoVaR formulas change:
+
+| scenario | strengths (first = correct) | VaR | CoVaR |
+|---|---|---|---|
+| 1 understated risk | u = 1, 0.95, …, 0.70 | u × correct | u × correct |
+| 2 understated VaR only | u = 1, 0.95, …, 0.70 | u × correct | correct |
+| 3 ignores the systemic link | mean ρ̂ = 0.5, 0.4, 0.25, 0 | correct | computed from k·ρ̂_t, k = mean ρ̂ / 0.5 |
+| 4 thin tails | bank's ν = 5, 7, 10, ∞ | unit-variance t_ν quantile × σ̂ (normal quantile at ∞) | t_ν CoVaR (bivariate-normal CoVaR at ∞) with the same σ̂, ρ̂ |
+
+- In scenario 3, ρ̂_t is shrunk proportionally, so its DCC dynamics are kept and the break is only about the
+  level of the link. At ρ̂ = 0 the bank assumes independence.
+- One market simulation, 400 × 5,000 days, is shared by all rows and both levels (common random numbers).
+- UC and misses-only evidence use all 2M days. The oracle uses the first 200 paths × 1,000 days.
+- Lag 1 is P(miss | miss yesterday) ÷ P(miss). Joint misses are rare, so the joint lag 1 is noisy (±0.1–0.3).
+
+**Why oracle ≈ UC here:**
+- Since σ̂ = σ, the bank's sector threshold is a fixed multiple of the true conditional quantile. Sector misses
+  are therefore exactly iid at a constant rate.
+- The true joint-band probability moves only with the true correlation ρ_t.
+- So the only possible timing evidence is in the joint band, and it is non-negligible only when the CoVaR ignores
+  ρ (scenario 3).
+
+#### Level 0.90
+| scenario | strength | sector ×nom | joint ×nom | lag 1 (sector / joint) | UC | misses-only | oracle | verdict |
+|---|---|---|---|---|---|---|---|---|
+| any | correct model | 1.00 | 1.00 | 0.99 / 1.02 | 0.0 | 0.0 | 0.0 | – |
+| 1 understated risk | u 0.95 | 1.10 | 1.19 | 0.99 / 1.03 | 0.6 | 0.6 | 0.6 | too difficult |
+| | u 0.9 | 1.21 | 1.42 | 0.99 / 1.00 | 2.5 | 2.5 | 2.4 | too difficult |
+| | u 0.85 | 1.33 | 1.69 | 1.00 / 1.01 | 6.0 | 6.0 | 5.9 | too difficult |
+| | **u 0.8** | 1.46 | 2.04 | 1.00 / 1.03 | 11.4 | **11.5** | 11.3 | **feasible** |
+| | u 0.75 | 1.60 | 2.45 | 1.00 / 1.02 | 19.2 | 19.3 | 19.1 | feasible |
+| | **u 0.7** | 1.75 | 2.95 | 1.00 / 1.04 | 29.8 | **29.9** | 29.7 | **comfortable** |
+| 2 understated VaR only | u 0.95 | 1.10 | 1.03 | 0.99 / 1.02 | 0.6 | 0.6 | 0.6 | too difficult |
+| | u 0.9 | 1.21 | 1.05 | 0.99 / 1.01 | 2.4 | 2.5 | 2.4 | too difficult |
+| | u 0.85 | 1.33 | 1.08 | 1.00 / 0.98 | 5.7 | 5.7 | 5.7 | too difficult |
+| | **u 0.8** | 1.46 | 1.11 | 1.00 / 0.94 | 10.8 | **10.8** | 10.7 | **feasible** |
+| | u 0.75 | 1.60 | 1.14 | 1.00 / 0.92 | 17.8 | 17.8 | 17.7 | feasible |
+| | **u 0.7** | 1.75 | 1.17 | 1.00 / 0.92 | 27.1 | **27.1** | 27.0 | **comfortable** |
+| 3 ignores the systemic link | ρ̂ 0.4 | 1.00 | 1.18 | 0.99 / 1.03 | 0.2 | 0.2 | 0.2 | too difficult |
+| | ρ̂ 0.25 | 1.00 | 1.55 | 0.99 / 1.10 | 1.5 | 1.5 | 1.5 | too difficult |
+| | **ρ̂ 0** | 1.00 | 2.63 | 0.99 / 1.27 | 10.7 | **10.8** | 11.3 | **feasible** |
+| 4 thin tails | ν 7 | 0.92 | 1.04 | 0.99 / 1.06 | 0.5 | 0.5 | 0.5 | too difficult |
+| | ν 10 | 0.87 | 1.09 | 0.99 / 1.09 | 1.3 | 1.3 | 1.3 | too difficult |
+| | Gaussian | 0.80 | 1.22 | 0.99 / 1.08 | 3.6 | 3.6 | 3.6 | too difficult |
+
+#### Level 0.95
+| scenario | strength | sector ×nom | joint ×nom | lag 1 (sector / joint) | UC | misses-only | oracle | verdict |
+|---|---|---|---|---|---|---|---|---|
+| any | correct model | 1.00 | 1.00 | 0.99 / 1.04 | 0.0 | 0.0 | 0.0 | – |
+| 1 understated risk | u 0.95 | 1.14 | 1.23 | 0.98 / 0.90 | 0.5 | 0.5 | 0.5 | too difficult |
+| | u 0.9 | 1.29 | 1.52 | 0.98 / 1.01 | 2.2 | 2.2 | 2.2 | too difficult |
+| | u 0.85 | 1.47 | 1.89 | 0.98 / 0.98 | 5.4 | 5.4 | 5.3 | too difficult |
+| | **u 0.8** | 1.68 | 2.37 | 0.99 / 1.03 | 10.5 | **10.6** | 10.5 | **feasible** |
+| | u 0.75 | 1.91 | 2.99 | 0.99 / 0.96 | 18.3 | 18.3 | 18.2 | feasible |
+| | **u 0.7** | 2.18 | 3.83 | 0.99 / 1.04 | 29.1 | **29.1** | 29.0 | **comfortable** |
+| 2 understated VaR only | u 0.95 | 1.14 | 1.03 | 0.98 / 0.97 | 0.5 | 0.5 | 0.5 | too difficult |
+| | u 0.9 | 1.29 | 1.07 | 0.98 / 0.91 | 2.2 | 2.2 | 2.2 | too difficult |
+| | u 0.85 | 1.47 | 1.10 | 0.98 / 0.87 | 5.3 | 5.4 | 5.3 | too difficult |
+| | **u 0.8** | 1.68 | 1.13 | 0.99 / 0.82 | 10.5 | **10.5** | 10.4 | **feasible** |
+| | u 0.75 | 1.91 | 1.15 | 0.99 / 0.78 | 18.0 | 18.0 | 17.9 | feasible |
+| | **u 0.7** | 2.18 | 1.18 | 0.99 / 0.75 | 28.4 | **28.4** | 28.3 | **comfortable** |
+| 3 ignores the systemic link | ρ̂ 0.4 | 1.00 | 1.18 | 0.99 / 0.98 | 0.0 | 0.1 | 0.0 | too difficult |
+| | ρ̂ 0.25 | 1.00 | 1.60 | 0.99 / 1.03 | 0.4 | 0.4 | 0.4 | too difficult |
+| | ρ̂ 0 | 1.00 | 3.00 | 0.99 / 1.52 | 3.5 | 3.6 | 3.8 | too difficult |
+| 4 thin tails | ν 7 | 0.93 | 1.28 | 0.99 / 1.12 | 0.3 | 0.3 | 0.3 | too difficult |
+| | ν 10 | 0.90 | 1.54 | 0.99 / 1.17 | 0.7 | 0.8 | 0.7 | too difficult |
+| | Gaussian | 0.87 | 2.25 | 0.98 / 1.04 | 2.5 | 2.5 | 2.5 | too difficult |
+
+**Findings**
+- **These are pure rate (UC) breaks: oracle ≈ UC ≈ misses-only in every scenario except "ignores the link".**
+  - Sector misses stay iid (lag 1 ≈ 0.98–1.00).
+  - The oracle exceeds the model-implied UC by at most 0.02 nats for scenarios 1, 2 and 4.
+  - Misses-only exceeds UC by about 0.03 nats, which is the estimation bias of the conditional bettors (0.03
+    already at the correct model).
+  - A plain UC detector is the right tool here; a clustering detector has nothing extra to find.
+- **Understated risk is the first comfortable UC scenario in the catalogue.**
+  - Evidence crosses the alarm threshold (8.7) at u ≈ 0.82 and reaches 20 at u ≈ 0.75, at both levels.
+  - At u = 0.8 (VaR 20% too low, sector misses 1.5× / 1.7× nominal) there are 10.5–11.5 nats per 1,000 days.
+    That is feasible, but a detector needs about 800 post-break days on average, so only early breaks are
+    detectable in a 1,000-day window.
+  - At u = 0.7 (sector misses 1.75× / 2.2×) there are about 29 nats, enough for breaks up to about
+    t\* ≈ 700.
+- **The sector band carries almost all the evidence.**
+  - Scaling the CoVaR as well (scenario 1) adds only 0–2.7 nats over scaling the VaR alone (scenario 2),
+    although the joint rate is then 2–3.8× nominal instead of 1.1–1.2×. Joint misses are rare, so even large
+    relative errors carry little information.
+  - Scenario 2 is the clean sector-only UC case the catalogue was missing. It is not perfectly sector-only: the
+    joint band rises 1.03–1.18× (more sector misses, each with the correct CoVaR test). Conditional on a sector
+    miss, however, the joint share falls below β, because the bank's sector misses are now less extreme.
+- **Ignoring the systemic link:**
+  - **The exp-16 ceiling does not apply, as expected.** The dependence-only ceiling assumes the CoVaR threshold
+    is fixed at ρ̂ = 0.5 (1.69× / 1.64× nominal, 2.26 / 0.45 nats). Here the threshold itself falls (unit
+    CoVaR 2.245 → 1.467 at 0.90, 3.283 → 2.282 at 0.95). At ρ̂ = 0 the joint rate reaches 2.63× / 3.00×
+    nominal, well above the ceiling (check C5), with evidence of 11.3 / 3.8 oracle nats.
+  - **It is still only feasible at 0.90, and only at the extreme ρ̂ = 0.** At 0.95 the joint band is too rare.
+    Partial shrinkage (ρ̂ = 0.4 or 0.25) is too difficult at both levels.
+  - **It is the one scenario with some timing structure.** The true joint probability swings from well below 1× to about 5×
+    nominal with the true correlation (gallery, row 2), and the joint lag 1 is 1.27 / 1.52. The oracle
+    gains 0.73 / 0.22 nats over UC, but the best misses-only bettor (Markov-3 at 0.90) recovers only about 0.1 of
+    that.
+- **Thin tails is the mixed case, and it is too difficult.**
+  - Analytic check (confirmed by the simulation): at these levels a unit-variance t5 quantile lies below the
+    normal one (1.143 vs 1.282 at 0.90; 1.561 vs 1.645 at 0.95). So a Gaussian sector VaR is conservative, with
+    sector misses at 0.80× / 0.87× nominal.
+  - The Gaussian CoVaR has no tail dependence, so it is too low. Joint misses run at 1.22× / 2.25× nominal
+    (check C6).
+  - Evidence is only 3.6 / 2.5 nats, and 1.3 / 0.7 for ν = 10 and 0.5 / 0.3 for ν = 7. The source differs by
+    level:
+    - At 0.90 about 2.5 of the 3.6 nats come from the sector band being *too quiet*, so a one-sided "too many
+      misses" test would see nothing.
+    - At 0.95 about 2.1 of the 2.5 nats come from the joint band (conditional joint share 13% vs 5%).
+  - A Gaussian bank in a t5 market therefore looks fine on its own VaR and is caught, if at all, only through the
+    joint band.
+- **Analytic band probabilities at a constant ρ = 0.5 predict the evidence to within 0.1 nats** in every row except
+  ρ̂ = 0, where the variation in ρ_t adds 0.3–0.9 nats.
+
+**Checks:** 167 PASS, 30 FLAG, 0 FAIL of 197.
+- **C1:** at the correct model, VaR, CoVaR and the indicators equal `oracle.forecasts` and
+  `dgp.violation_sequences` exactly (max |diff| = 0). Oracle evidence is 3e-14 nats.
+- **C2:** simulated sector and joint rates match the model-implied mean q on the same days in all 88 tests
+  (max |z| = 2.83).
+- **C3:** oracle ≥ model-implied UC KL(q̄ ‖ p) − 1e-6 in all 44 rows. This is Jensen, on the same days.
+- **C4:** the true-parameter filter equals the truth (max |σ̂/σ − 1| = 0, max |ρ̂ − ρ| = 6e-16).
+- **C5 and C6:** the ceiling verification and the Gaussian direction, as above.
+- **The 30 FLAGs** are the flag-only comparison of the oracle (on 200 × 1,000 days) with the empirical UC (on 2M
+  days). The gaps are 0–0.16 nats, within the empirical UC's sampling error (about 0.17 nats at u = 0.7). They all
+  lean the same way because every row shares the same paths, where the sector rate happens to sit slightly above
+  its expectation.
+- **pytest:** in the worktree, 6 fail and 59 pass. Five of the failures come from the uninitialised
+  `external/dh_replication` submodule (missing `.rds` files and R inputs). On ~/stats223-exp14, which has the
+  submodule and identical `src/` and `tests/`, only the known `test_covar_true_t_vs_R` (mvtnorm) fails.
