@@ -25,6 +25,7 @@ A catalogue of the ways we break the forecasting model, so that any detector (th
 | Persistence (paper, Section 3.4) | mostly UC | entering a crisis: more risk, for longer | `power_sims` (exp 04 / 11–13), t\* ∈ {0, 400, 700, 800, 900, 1000}, β_post 0.70–0.85 | easy (oracle ≈ 34 nats, ~all from the miss rate) |
 | Sharper reaction (exp 14) | IID, 1–3 day bursts | headline-driven markets | `exp14_clustering_break.py`: α_post 0.15–0.40, t\* ∈ {0, 400, 700, 850, 950}, both levels | **too difficult** |
 | Clustering screen (exp 15, below) | IID | see table | screen only (long paths, not cached) | 2 setups feasible, none comfortable |
+| Calm/turbulent regimes, both rates nominal (exp 15b, below) | IID | risk-on/off, COVID, tariffs | screen only; path sets pending | ×10+ variance feasible; none comfortable |
 | Contagion (exp 16) | UC, joint only | correlations rise in a crisis | in progress (parallel session, `exp16-contagion`) | – |
 | New normal, understated forecasts, Gaussian tails | UC | see the discussion in exp 14 notes | not started | – |
 
@@ -73,3 +74,37 @@ A catalogue of the ways we break the forecasting model, so that any detector (th
 - **A slow forecaster is too difficult in this market.** Even a static VaR gets only about 4–6 oracle nats. The pre-break GARCH(0.1, 0.7) has little volatility-of-volatility (persistence 0.8), so ignoring volatility dynamics costs little information once the rate is calibrated. This would change in a more persistent market, but this market is fixed by the paper's design.
 - **Calm/turbulent regimes are the only feasible family,** with turbulent spells of ×10 variance making up 20% of the time. Evidence grows with the variance contrast much more than with spell length. Even so, no setup is comfortable: misses-only evidence is at most 12.5 nats per 1,000 days, so breaks later than about t\* = 300 will be hard for any realistic detector.
 - **Caveat: the joint rate is not targeted.** In the regime family the joint rate is 1.3–2.2× nominal, because both series scale together in a turbulent spell. The evidence this adds through the rate (the UC part, 0.1–1.5 nats) is small next to the timing evidence, but a rate-based detector can pick it up. For a clean IID scenario, the next step is to also recalibrate the CoVaR forecast so the joint rate is exactly nominal (as is done for the slow forecaster).
+
+## Exp 15b: regime follow-up (VaR and joint rate both nominal)
+`experiments/15b_regime_followup.py` (`data/derived/exp15b_regime.csv`, `exp15b_checks.csv`, `figures/exp15b_regime.png`). Same long paths and seeds as exp 15, so the "raw" rows reproduce exp 15 exactly. Three additions:
+1. **Joint rate held at nominal.** The CoVaR forecast is multiplied by a constant c_c (1.1–1.6), so that P(bank > CoVaR | sector miss) is nominal. With the VaR rate already nominal, every band frequency is nominal and the UC part is 0. Story: the bank recalibrates both its VaR and its CoVaR to pass count-based backtests.
+2. **Stronger contrasts:** turbulent variance ×15 and ×20.
+   - The multiplier is on the base GARCH variance. The calm multiplier (0.4–0.7) is tuned to keep the VaR rate nominal.
+   - "contrast" is the turbulent ÷ calm variance ratio. For scale, ×10 is a contrast of about 16–20, i.e. 4–4.5× the volatility, roughly VIX 12 → 50, near the 2008 and 2020 peaks. ×20 is a contrast of 33–48 (6–7× the volatility), which is extreme.
+3. **Regime filter:** a misses-only bettor that knows the regime model.
+   - It runs a hidden-Markov forward filter over (regime, days in the regime capped at 21), with the true switching probabilities. The band probabilities in each state are estimated on the tuning paths and evaluated out of sample.
+   - **Regime-known** is the same bettor told the true state. It shows what is lost by having to infer the regime from rare misses.
+
+Evidence per 1,000 days (break at day 0), joint-tuned:
+| setup | contrast (0.90 / 0.95) | simple misses-only (0.90 / 0.95) | regime filter (0.90 / 0.95) | regime-known (0.90 / 0.95) | oracle (0.90 / 0.95) | verdict (0.90 / 0.95) |
+|---|---|---|---|---|---|---|
+| ×5, 50 days | 7 / 8 | 2.8 / 3.8 | 4.0 / 4.8 | 13.2 / 15.2 | 14.8 / 16.0 | hard / hard |
+| ×5, 100 days | 7 / 8 | 4.8 / 6.1 | 6.1 / 6.8 | 13.5 / 14.1 | 13.6 / 14.9 | hard / hard |
+| ×10, 50 days | 16 / 20 | 6.6 / 9.5 | 8.1 / 10.2 | 21.6 / 24.6 | 22.8 / 27.6 | hard / feasible |
+| **×10, 100 days** | 16 / 19 | 8.5 / 11.2 | **11.9 / 13.5** | 21.3 / 24.3 | 22.0 / 26.8 | **feasible / feasible** |
+| ×15, 50 days | 24 / 32 | 7.8 / 11.5 | 10.3 / 14.0 | 24.9 / 30.9 | 26.9 / 32.9 | feasible / feasible |
+| ×15, 100 days | 24 / 32 | 10.3 / 14.4 | 12.4 / 17.0 | 23.0 / 27.9 | 25.3 / 31.2 | feasible / feasible |
+| ×20, 50 days | 33 / 48 | 8.3 / 14.7 | 11.2 / 17.1 | 28.0 / 34.6 | 30.3 / 36.5 | feasible / feasible |
+| **×20, 100 days** | 33 / 44 | 11.1 / 15.8 | **13.4 / 19.8** | 23.5 / 32.0 | 26.1 / 34.2 | **feasible / feasible** |
+
+Findings:
+- **Holding the joint rate at nominal costs little.** It removes the 0.4–2.8 nats of UC evidence, and the timing evidence falls by about 1–2.5 nats for every bettor. The regime break is now a clean timing-only (IID) scenario.
+- **Knowing the model helps, but only modestly.** The regime filter beats the best simple bettor by 1–4 nats (most at 0.95 with 100-day spells).
+- **The bottleneck is inferring the regime from rare misses, not the detector's design.** Being told the regime is worth another 10–15 nats on top of the filter, and the regime-known bettor is close to the oracle. A misses-only detector can't recover that gap, so even ×20 stays just short of comfortable (19.8 at 0.95).
+- **Diminishing returns in the contrast.** The forecaster's GARCH adapts within a turbulent spell, so misses concentrate early in a spell. Beyond ×10–15 the oracle grows slowly, especially at 0.90.
+- **Break timing:** evidence scales with the days left after the break. With 1,000 days, ×10 / 100 days gives a misses-only detector about 13.5 × (1 − t\*/1000) nats at 0.95, so it is borderline by t\* = 400 and out of reach for t\* ≥ 700.
+
+Checks: 169 PASS, 1 FAIL of 170.
+- The fail is R3: the joint rate for ×15 / 100 days at 0.95 on the 200 fresh paths is z = −3.04 (one of 16 tests at 3 SE).
+- Rechecked on two new sets of 400 × 2,000 days: z = −1.67 and −0.25, so it was chance.
+- Also passing: H4, the filter with no regime effect, gives about 0 growth (−0.05 ± 0.04 and −0.00 ± 0.02). H1–H2: filter ≤ regime-known ≤ oracle in every row. H3: the filter is calibrated.
