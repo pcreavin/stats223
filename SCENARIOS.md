@@ -26,8 +26,30 @@ A catalogue of the ways we break the forecasting model, so that any detector (th
 | Sharper reaction (exp 14) | IID, 1–3 day bursts | headline-driven markets | `exp14_clustering_break.py`: α_post 0.15–0.40, t\* ∈ {0, 400, 700, 850, 950}, both levels | **too difficult** |
 | Clustering screen (exp 15, below) | IID | see table | screen only (long paths, not cached) | 2 setups feasible, none comfortable |
 | Calm/turbulent regimes, both rates nominal (exp 15b, below) | IID | risk-on/off, COVID, tariffs | screen only; path sets pending | ×10+ variance feasible; none comfortable |
-| Contagion (exp 16) | UC, joint only | correlations rise in a crisis | in progress (parallel session, `exp16-contagion`) | – |
-| New normal, understated forecasts, Gaussian tails | UC | see the discussion in exp 14 notes | not started | – |
+| Calm/turbulent regimes, one market (exp 15c, below) | IID | as above; the bank (not the market) recalibrates per level | screen only | see exp 15c |
+| Regimes + rate shortfall (exp 15c, below) | IID + UC | turbulent markets and a bank whose recalibration falls short | screen only | see exp 15c |
+| Correlation contagion (exp 16) | UC, joint band only | correlations rise in a crisis | cached on `exp16-contagion` (ρ_post 0.9, t\* ∈ {0, 400, 700, 850, 950}, both levels) | **too difficult** (proven ceiling) |
+| Spillover (exp 16) | UC, joint band only | the bank loses far more on sector-stress days (fire sales, funding runs) | screen done on `exp16-contagion`; path sets next | κ 1.25 too difficult → κ ≥ 2–2.5 comfortable |
+| Understated risk, VaR-only understatement, ignoring the systemic link, Gaussian tails (exp 17) | UC (some mixed) | flaws in the bank's own model | in progress (`exp17-forecaster-breaks`) | – |
+
+## Summary for slides
+| break | real-world story | failure type | verdict |
+|---|---|---|---|
+| Volatility persistence (paper's break) | entering a crisis: more risk, lasting longer | mostly rate | easy |
+| Sharper reactions | headline-driven markets: short, sharp shocks | timing | too difficult (clusters last 1–3 days) |
+| Longer memory | stress lingers for weeks | timing | too difficult (clusters too faint) |
+| Sharp and lasting shocks | both together | timing | hard |
+| Slow risk model | the bank switches to a smoothed or static VaR | timing | too difficult (market too calm for it to matter) |
+| Calm/turbulent regimes | risk-on/off, COVID, tariff shocks | timing | feasible, only for big swings (turbulent volatility about 4× calm) |
+| Correlation contagion | bank and sector move together in a crisis | rate (joint crashes) | too difficult: correlation alone cannot raise joint crashes enough |
+| Spillover | the bank loses far more on sector-stress days | rate (joint crashes) | easy once strong (feasible from about 1.75× losses on stress days) |
+| Model-side flaws | understated risk, ignored systemic link, Gaussian tails | rate (some mixed) | in progress |
+
+Takeaways:
+- Rate failures are easy to detect. Timing failures are mostly too difficult when the miss rate is held at nominal.
+- Clustering is only detectable when it is extreme and long-lasting (distinct calm and crisis regimes).
+- A bank that recalibrates to pass a miss-count backtest can hide most dynamic failures.
+- Systemic risk is detectable only when the bank's own losses get worse under sector stress, not when correlation rises alone.
 
 ## Exp 15: clustering screen (rate held at nominal)
 `experiments/15_clustering_screen.py` (`data/derived/exp15_screen.csv`, `figures/exp15_screen.png`, `figures/exp15_gallery.png`). Long paths: 400 × 5,000 days, first 100 dropped; oracle on 200 × 1,000 days. Columns:
@@ -108,3 +130,77 @@ Checks: 169 PASS, 1 FAIL of 170.
 - The fail is R3: the joint rate for ×15 / 100 days at 0.95 on the 200 fresh paths is z = −3.04 (one of 16 tests at 3 SE).
 - Rechecked on two new sets of 400 × 2,000 days: z = −1.67 and −0.25, so it was chance.
 - Also passing: H4, the filter with no regime effect, gives about 0 growth (−0.05 ± 0.04 and −0.00 ± 0.02). H1–H2: filter ≤ regime-known ≤ oracle in every row. H3: the filter is calibrated.
+
+## Exp 16: contagion and spillover (from the `exp16-contagion` session; not re-run here)
+**Correlation contagion** (ρ 0.5 → 0.9 after t\*, sector untouched).
+- **The evidence is tiny for three compounding reasons:**
+  - the forecaster's correlation filter catches up from 0.5 to about 0.62
+  - correlation alone can only raise the joint rate so far
+  - all of the evidence lands in the rare joint band
+- **A hard ceiling.** If the sector's and the bank's own distributions are unchanged, P(joint) ≤ P(bank > CoVaR threshold):
+  - 0.95: 0.409%, 1.64× nominal, at most 0.45 nats per 1,000 days
+  - 0.90: 1.693%, 1.69×, at most 2.26 nats
+  - This holds for any dependence-only break: any ρ, copula or forecaster. The session reproduced the ceiling exactly.
+- **Realised budgets:** at most 0.73 nats (0.90) and 0.15 (0.95), so **too difficult**. More banks would raise the ceiling at most K-fold.
+
+**Spillover.** On sector-stress days the bank's return is multiplied by κ. The sector is untouched; the scaled return also feeds the bank's GARCH, so the forecaster tracks the bank's volatility but cannot anticipate κ.
+- Evidence (oracle ≈ rate-only; the true joint probability barely varies day to day, so this is a pure rate break in the joint band). 200 × 5,000 days, break at day 0. "P" = P(bank miss | sector miss); evidence is UC / oracle in nats per 1,000 days:
+
+| κ | 0.90: P, evidence | 0.95: P, evidence |
+|---|---|---|
+| 1.25 | 17%, 2.5 / 2.6 | 10%, 1.1 / 1.1 |
+| 1.5 | 25%, 9.4 / 9.5 | 17%, 4.6 / 4.6 |
+| 1.75 | 32%, 18.3 / 18.6 | 23%, 9.8 / 9.8 |
+| 2 | 38%, 28.0 / 28.3 | 30%, 16.3 / 16.1 |
+| 2.5 | 47%, 45.6 / 46.3 | 41%, 29.1 / 29.1 |
+| 3 | 54%, 59.9 / 60.8 | 49%, 40.4 / 40.3 |
+
+- **Pending in that session:** make the stress trigger level-free (the sector shock in its worst 10%, for both levels, so one market serves both). Then path sets for κ ∈ {1.75, 2.5}, optionally 1.5.
+- **Pairing:** spillover is the pure-rate counterpart to the regime break, which is pure timing.
+
+## Exp 15c: regimes as one market, and the combined (rate + timing) scenario
+`experiments/15c_regime_one_market.py` (`data/derived/exp15c_screen.csv`, `exp15c_checks.csv`, `figures/exp15c_combined.png`).
+
+**One market for both levels.** Each regime market is fixed once: the calm multiplier is the exp 15b value tuned at 0.95, with the same seed. The same simulated paths serve both levels. At each level the bank rescales its forecasts (VaR × c_v, CoVaR × c_c) so that both rates are exactly nominal. Story: the bank recalibrates to pass count-based backtests; the market doesn't adapt to the bank.
+- c_v = 1 at 0.95 (by construction) and 0.91–0.96 at 0.90. c_c = 1.09–1.48.
+- At 0.95 the results equal exp 15b. At 0.90 the contrast is now that of the 0.95 market (larger than in 15b), so the evidence is a little higher.
+
+| market (100-day spells) | contrast | simple misses-only (0.90 / 0.95) | regime filter (0.90 / 0.95) | oracle (0.90 / 0.95) | verdict (0.90 / 0.95) |
+|---|---|---|---|---|---|
+| regimes ×5 | 8 | 6.2 / 6.1 | 7.1 / 6.8 | 15.7 / 14.9 | hard / hard |
+| regimes ×10 | 19 | 11.0 / 11.2 | 14.4 / 13.5 | 27.7 / 26.8 | feasible / feasible |
+| regimes ×20 | 44 | 15.0 / 15.8 | 20.1 / 19.8 | 35.1 / 34.2 | comfortable / feasible |
+
+**Combined scenario.** The bank's recalibration falls short by a factor u: its forecasts are u·c_v·VaR and u·c_c·CoVaR, with u ∈ {1, 0.95, 0.9, 0.85}. The same u in an unbroken market (no regimes) is a pure rate break, for reference. Evidence in nats per 1,000 days:
+
+| market | u = 0.95 | u = 0.9 | u = 0.85 |
+|---|---|---|---|
+| sector miss rate (0.90 / 0.95 level) | ≈ 1.09× / 1.12× | ≈ 1.19× / 1.25× | ≈ 1.29× / 1.40× |
+| no regimes: oracle = rate only (0.90 / 0.95) | 0.6 / 0.5 | 2.5 / 2.2 | 6.0 / 5.4 (too difficult) |
+| regimes ×5: best misses-only (0.90 / 0.95) | 7.4 / 7.1 | 8.8 / 8.4 | 11.4 / 10.9 (feasible) |
+| regimes ×10: best misses-only | 14.8 / 14.2 | 16.1 / 15.7 | 18.5 / 18.2 |
+| regimes ×20: best misses-only | 20.3 / 20.5 | 21.3 / 21.9 | 23.4 / 23.9 |
+
+(Exact sector miss rates differ slightly between markets.)
+
+Findings:
+- **The rate and timing evidence roughly add.** The oracle with a shortfall ≈ timing-only oracle + rate-only evidence + about 1 nat. Even at u = 0.85, 77–91% of the oracle evidence is still timing.
+- **Modest understatement alone is too difficult.** A 15% understatement (sector miss rate 5% → 7.4%, or 10% → 13.2%) gives only about 5.5–6 nats per 1,000 days. For comparison, the paper's break roughly doubles the miss rate.
+- **The showcase case is ×5 regimes + u = 0.85.** Neither failure is detectable alone:
+  - timing alone: misses-only 6.8–7.1, hard
+  - rate alone: 5.4–6.0, too difficult
+  - together: misses-only 10.9–11.4, feasible
+
+  This is where a combined (rate + clustering) detector should beat both specialists.
+
+Checks: 154 PASS, 0 FAIL. They cover:
+- same paths at both levels
+- calm multiplier = exp 15b's
+- c_v ≈ 1 at 0.95
+- both rates nominal at u = 1, on the tuning paths and within 3 SE on fresh paths
+- an unbroken market at u = 1 has oracle ≈ 0
+- an unbroken market with a shortfall has no timing structure (oracle = rate-only)
+- oracle ≥ rate-only
+- filter ≤ regime-known ≤ oracle
+- the filter is calibrated
+- the miss rate rises as u falls
