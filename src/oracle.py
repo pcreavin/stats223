@@ -89,17 +89,36 @@ def indicators(tr: dict, var, covar) -> tuple[np.ndarray, np.ndarray]:
     return iv.astype(np.int8), ic.astype(np.int8)[:, None, :]
 
 
-def oracle_q(tr: dict, var, covar, nu: float, block: int = 100) -> np.ndarray:
-    """q_t [m, n, 3] in blocks of paths (quadrature arrays [block, n, 64])."""
+def band_probs_spill(a, b, rho, nu: float, kappa: float, v: float) -> np.ndarray:
+    """band_probs when the bank's return is multiplied by kappa on days with T1 > v (dgp spill_kappa; v in t units):
+    q_joint = P(T1 > a, T2 > b, T1 <= v) + P(T1 > max(a, v), T2 > b / kappa). The first term is computed only where
+    a < v (with correct sector forecasts a = v up to rounding)."""
+    a, b, rho = np.broadcast_arrays(*(np.asarray(z, float) for z in (a, b, rho)))
+    m = np.maximum(a, v)
+    qj = np.array(joint_sf(m, b / kappa, rho, nu), float)
+    lo = a < v
+    if lo.any():
+        qj[lo] += joint_sf(a[lo], b[lo], rho[lo], nu) - joint_sf(v, b[lo], rho[lo], nu)
+    qs = special.stdtr(nu, -a)
+    return np.stack([1 - qs, qs - qj, qj], axis=-1)
+
+
+def oracle_q(tr: dict, var, covar, nu: float, block: int = 100, spill: tuple | None = None) -> np.ndarray:
+    """q_t [m, n, 3] in blocks of paths (quadrature arrays [block, n, 64]). spill = (kappa, level): the DGP's
+    spillover (dgp.DGPParams.spill_kappa / spill_level); then q must be evaluated only on post-break days."""
     s = np.sqrt((nu - 2) / nu)
     a = var / (tr["sig_true"][..., 0] * s)
     b = covar / (tr["sig_true"][..., 1] * s)
     out = np.empty(a.shape + (3,))
     for i in range(0, a.shape[0], block):
         sl = slice(i, i + block)
-        out[sl] = band_probs(a[sl], b[sl], tr["rho_true"][sl], nu)
+        if spill is None:
+            out[sl] = band_probs(a[sl], b[sl], tr["rho_true"][sl], nu)
+        else:
+            kappa, level = spill
+            out[sl] = band_probs_spill(a[sl], b[sl], tr["rho_true"][sl], nu, kappa, dgp.var_unit(level, nu) / s)
     return out
 
 
-__all__ = ["p_null", "joint_sf", "band_probs", "kl", "params", "truth_chunks", "forecasts", "indicators",
+__all__ = ["p_null", "joint_sf", "band_probs", "band_probs_spill", "kl", "params", "truth_chunks", "forecasts", "indicators",
            "oracle_q", "N_NODES"]
