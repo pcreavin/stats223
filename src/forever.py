@@ -23,18 +23,34 @@ from . import data, edetectors as ed, monitoring, null_sims, oracle, paths, zbre
 M_WIN = 250
 E_DETECTORS = ("rate", "selfmix", "allmix")
 DETECTORS = ("theirs",) + E_DETECTORS
-STRICT = dict(theirs=True)                         # their rule: normalised > 1; ours: M_t >= gamma
+STRICT = dict(theirs=True)                         # their rule: normalised > 1; ours: M_t >= gamma (sep: R_t >= s)
+
+
+FROZEN = ("theirs", "rate23", "selfmix", "allmix23", "sep", "all3")   # the frozen detector set (2026-12-01)
 
 
 class _EStream:
-    """An e-detector (rate / selfmix / allmix) continued block by block."""
+    """An e-detector continued block by block: rate / selfmix / allmix (12 rate bets), and the frozen rate23 /
+    allmix23 / all3 (23-bet band grid; all3 adds the separate bets), with the same bets and weights as
+    edetectors.learned_path."""
 
     def __init__(self, name: str, p, B: int):
         self.p = np.asarray(p, float)
-        self.qr = list(ed.mixture_q(self.p)) if name in ("rate", "allmix") else []
-        self.grid = ed.SELF_GRID if name in ("selfmix", "allmix") else ()
-        Jr, Js = len(self.qr), len(self.grid)
-        self.w = [0.5 / Jr] * Jr + [0.5 / Js] * Js if name == "allmix" else None
+        rate = list(ed.mixture_q(self.p)) if name in ("rate", "allmix") else \
+            list(ed.band_grid_p(self.p)) if name in ("rate23", "allmix23", "all3") else []
+        sep = list(ed.separate_q(self.p)) if name == "all3" else []
+        self.qr = rate + sep
+        self.grid = ed.SELF_GRID if name in ("selfmix", "allmix", "allmix23", "all3") else ()
+        Jr, Js = len(rate), len(self.grid)
+        if name in ("allmix", "allmix23"):
+            self.w = [0.5 / Jr] * Jr + [0.5 / Js] * Js
+        elif name == "all3":
+            nv = len(ed.LAM_S)
+            self.w = ([1 / 3 / Jr] * Jr + [1 / 6 / nv] * nv + [1 / 6 / (len(sep) - nv)] * (len(sep) - nv)
+                      + [1 / 3 / Js] * Js)
+        else:
+            self.w = None
+        Jr = len(self.qr)
         self.m = np.zeros((B, Jr + Js))
         self.st = [None] * Js
         self.t0 = 0
@@ -78,8 +94,38 @@ class _TheirStream:
         self.tv, self.tc = self.tv[k], self.tc[k]
 
 
+class _SepStream:
+    """The separate bettors (sector x 1.5 / 2 / 3, joint x 1.5 / 2 / 3 / 5; full memory) continued block by block.
+    Statistic R_t = max(M^V_t / gamma_V, M^J_t / gamma_J) with (gamma_V, gamma_J) the 1,000-day thresholds of exp 20
+    (sep_full_d1); alarm when R_t >= s, so one scale s calibrates the pair to an ARL and keeps their ratio."""
+
+    def __init__(self, level: float, B: int):
+        self.p = oracle.p_null(level)
+        q = list(ed.separate_q(self.p))
+        nv = len(ed.LAM_S)
+        self.qv, self.qj = q[:nv], q[nv:]
+        cal = pd.read_csv(paths.DERIVED / "exp20" / "gamma_B20000_s11.csv")
+        r = cal[(cal.variant == "sep_full_d1") & np.isclose(cal.level, level)].iloc[0]
+        self.gv, self.gj = float(r.gamma_v), float(r.gamma_j)
+        self.mv, self.mj = np.zeros((B, len(self.qv))), np.zeros((B, len(self.qj)))
+        self.t0 = 0
+
+    def step(self, Z):
+        rv = ed.e_sr_mix(Z, self.qv, self.p, gamma=np.inf, windows={}, return_path=True, M0=self.mv, t0=self.t0)
+        rj = ed.e_sr_mix(Z, self.qj, self.p, gamma=np.inf, windows={}, return_path=True, M0=self.mj, t0=self.t0)
+        self.mv, self.mj, self.t0 = rv["M_last"], rj["M_last"], self.t0 + Z.shape[-1]
+        return np.maximum(rv["M"] / self.gv, rj["M"] / self.gj)
+
+    def keep(self, k):
+        self.mv, self.mj = self.mv[k], self.mj[k]
+
+
 def stream(name: str, B: int, level: float = 0.95):
-    return _TheirStream(level, B) if name == "theirs" else _EStream(name, oracle.p_null(level), B)
+    if name == "theirs":
+        return _TheirStream(level, B)
+    if name == "sep":
+        return _SepStream(level, B)
+    return _EStream(name, oracle.p_null(level), B)
 
 
 def run(name: str, Z, grid, level: float = 0.95, block: int = 2000) -> np.ndarray:
@@ -116,12 +162,13 @@ def run(name: str, Z, grid, level: float = 0.95, block: int = 2000) -> np.ndarra
 
 # --------------------------------------------------------------------------- calibration to an ARL
 GRIDS = dict(e=np.unique(np.r_[np.geomspace(300, 12_000, 60), 10_000.0]),
-             theirs=np.unique(np.r_[np.linspace(0.85, 1.35, 101), 1.0]))
+             theirs=np.unique(np.r_[np.linspace(0.85, 1.35, 101), 1.0]),
+             sep=np.unique(np.r_[np.geomspace(0.3, 4.0, 80), 1.0]))
 ARL0, CAL_B, CAL_SEED, CAL_T = 10_000, 2000, 21, 80_000
 
 
 def grid_for(name: str) -> np.ndarray:
-    return GRIDS["theirs" if name == "theirs" else "e"]
+    return GRIDS[name if name in ("theirs", "sep") else "e"]
 
 
 def null_Z(B: int, T: int, seed: int, level: float = 0.95) -> np.ndarray:
@@ -143,7 +190,8 @@ def solve(grid, arl, target):
 def calibrate_arl(names=DETECTORS, target: float = ARL0, B: int = CAL_B, seed: int = CAL_SEED, T: int = CAL_T,
                   level: float = 0.95, n_boot: int = 200, force: bool = False) -> pd.DataFrame:
     """Threshold per detector with ARL0 = target on B null paths of up to T days; cached with the ARL curves."""
-    f = paths.DERIVED / "forever" / f"arl_{int(target)}_B{B}_s{seed}_T{T}_a{level:g}.csv"
+    tag = "" if tuple(names) == DETECTORS else "_" + "-".join(names)
+    f = paths.DERIVED / "forever" / f"arl_{int(target)}_B{B}_s{seed}_T{T}_a{level:g}{tag}.csv"
     if f.exists() and not force:
         return pd.read_csv(f)
     f.parent.mkdir(parents=True, exist_ok=True)

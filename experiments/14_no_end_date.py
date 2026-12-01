@@ -27,13 +27,21 @@ RATES = dict(paper=(2.22, 4.07), medium=(1.65, 2.31), small=(1.27, 1.47), tiny=(
 BREAK_T = (500, 5000)
 GRID = [(kind, t) for kind in (*RATES, "cluster") for t in BREAK_T]
 LABEL = dict(theirs="theirs (Joint, rescaled)", rate="rate mixture", selfmix="self-exciting mix",
-             allmix="rate + self-exciting")
+             allmix="rate + self-exciting", rate23="rate mixture", allmix23="rate + self-exc.", sep="separate bettors",
+             all3="combined")
 STYLE = dict(theirs=dict(color="#6b6b6b", marker="o"), rate=dict(color="#2a78d6", marker="s"),
-             selfmix=dict(color="#e87ba4", marker="P"), allmix=dict(color="#008300", marker="X"))
+             selfmix=dict(color="#e87ba4", marker="P"), allmix=dict(color="#008300", marker="X"),
+             rate23=dict(color="#257de0", marker="s"), allmix23=dict(color="#f2a600", marker="X"),
+             sep=dict(color="#ee7fac", marker="v"))
+STYLE["all3"] = dict(color="#008a17", marker="P")
 
 
-def cache_path(kind, t, M):
-    return paths.DERIVED / "forever" / f"days_{kind}_t{t}_M{M}_s{SEED}.npz"
+DETS = fv.DETECTORS                 # --frozen: fv.FROZEN (outputs tagged "_frozen"; Sahil's originals untouched)
+TAG = ""
+
+
+def cache_path(kind, t, M, tag=None):
+    return paths.DERIVED / "forever" / f"days_{kind}_t{t}_M{M}_s{SEED}{TAG if tag is None else tag}.npz"
 
 
 def scenario_Z(kind, t, M):
@@ -46,17 +54,17 @@ def scenario_Z(kind, t, M):
 def thresholds(cal):
     """{detector: (calibrated, reference)}: reference = s = 1 for theirs, the guaranteed gamma = ARL0 for ours."""
     c = cal.set_index("detector").threshold
-    return {d: (float(c[d]), 1.0 if d == "theirs" else float(ARL0)) for d in fv.DETECTORS}
+    return {d: (float(c[d]), 1.0 if d in ("theirs", "sep") else float(ARL0)) for d in DETS}
 
 
 def compute(args):
-    kind, t, M, thr, force = args
-    f = cache_path(kind, t, M)
+    kind, t, M, thr, force, tag = args                  # workers re-import the module: detectors come from thr
+    f = cache_path(kind, t, M, tag)
     if f.exists() and not force:
         return
     Z = scenario_Z(kind, t, M)
     days = {}
-    for d in fv.DETECTORS:
+    for d in thr:
         first = fv.run(d, Z, sorted(thr[d]), LEVEL)
         order = np.argsort(thr[d])
         days[f"{d}_cal"], days[f"{d}_ref"] = first[:, np.where(order == 0)[0][0]], first[:, np.where(order == 1)[0][0]]
@@ -65,14 +73,14 @@ def compute(args):
 
 def fresh_null(cal, B, force):
     """ARL0 of every detector at its calibrated and reference threshold on NEW null paths (seed 22)."""
-    f = paths.DERIVED / "forever" / f"freshnull_B{B}_s22.npz"
+    f = paths.DERIVED / "forever" / f"freshnull_B{B}_s22{TAG}.npz"
     if f.exists() and not force:
         with np.load(f) as z:
             return {k: z[k] for k in z.files}
     thr = thresholds(cal)
     Z = fv.null_Z(B, fv.CAL_T, 22, LEVEL)
     out = {}
-    for d in fv.DETECTORS:
+    for d in DETS:
         first = fv.run(d, Z, sorted(thr[d]), LEVEL)
         order = np.argsort(thr[d])
         out[f"{d}_cal"], out[f"{d}_ref"] = first[:, np.where(order == 0)[0][0]], first[:, np.where(order == 1)[0][0]]
@@ -104,7 +112,7 @@ def analyse(M):
         for k, r in summarise(days, t).items():
             det, thr = k.rsplit("_", 1)
             rows.append(dict(key, detector=det, threshold=thr, **r))
-        for det, r in ev.common_delays({d: days[f"{d}_cal"] for d in fv.DETECTORS}, t).items():
+        for det, r in ev.common_delays({d: days[f"{d}_cal"] for d in DETS}, t).items():
             common.append(dict(key, detector=det, **r))
     return pd.DataFrame(rows), pd.DataFrame(common)
 
@@ -113,7 +121,7 @@ def checks(null, B):
     out = []
     for k, d in null.items():
         det, thr = k.rsplit("_", 1)
-        if det == "theirs" and thr == "ref":
+        if det in ("theirs", "sep") and thr == "ref":      # their 1,000-day thresholds / sep's: no ARL guarantee
             continue
         x = np.where(np.isfinite(d), d, fv.CAL_T)
         arl, se, cens = x.mean(), x.std(ddof=1) / np.sqrt(B), float(np.mean(~np.isfinite(d)))
@@ -134,7 +142,7 @@ def plot_delay(tab, f):
     fig, axes = plt.subplots(1, len(BREAK_T), figsize=(10, 3.9), sharey=True)
     x = {k: v[0] for k, v in RATES.items()}
     for ax, t in zip(axes, BREAK_T):
-        for det in fv.DETECTORS:
+        for det in DETS:
             s = sub[(sub.detector == det) & (sub.t_star == t)].copy()
             s["x"] = s.scenario.map(x)
             s = s.sort_values("x")
@@ -164,7 +172,7 @@ def plot_false_alarms(null, f):
     ref = np.sort(null["theirs_ref"])
     ax.plot(days, np.searchsorted(ref, days, side="right") / ref.size, color="#6b6b6b", lw=2, ls="--",
             label="theirs, 1,000-day thresholds kept")
-    for det in fv.DETECTORS:                     # calibrated to the same ARL0, so these curves nearly coincide
+    for det in DETS:                             # calibrated to the same ARL0, so these curves nearly coincide
         d = np.sort(null[f"{det}_cal"])
         ax.plot(days, np.searchsorted(d, days, side="right") / d.size, color=STYLE[det]["color"],
                 lw=5 if det == "theirs" else 1.6, alpha=0.45 if det == "theirs" else 1,
@@ -190,17 +198,21 @@ def main():
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--plot-only", action="store_true")
+    ap.add_argument("--frozen", action="store_true", help="the frozen detector set (outputs tagged _frozen)")
     a = ap.parse_args()
-    cal = fv.calibrate_arl(B=a.B)
+    global DETS, TAG
+    if a.frozen:
+        DETS, TAG = fv.FROZEN, "_frozen"
+    cal = fv.calibrate_arl(names=DETS, B=a.B)
     thr = thresholds(cal)
     print("thresholds for ARL0 = 10,000 (their s scales both of their thresholds; ours is gamma):")
     print(cal[["detector", "threshold", "se", "censored_near"]].to_string(index=False))
     null = fresh_null(cal, a.B, a.force and not a.plot_only)
     if not a.plot_only:
         with ProcessPoolExecutor(a.jobs) as ex:
-            list(ex.map(compute, [(kind, t, a.M, thr, a.force) for kind, t in GRID]))
+            list(ex.map(compute, [(kind, t, a.M, thr, a.force, TAG) for kind, t in GRID]))
     tab, common = analyse(a.M)
-    stem = paths.DERIVED / f"exp14_M{a.M}_s{SEED}"
+    stem = paths.DERIVED / f"exp14_M{a.M}_s{SEED}{TAG}"
     tab.to_csv(f"{stem}_summary.csv", index=False)
     common.to_csv(f"{stem}_common.csv", index=False)
     order = [k for k in (*RATES, "cluster")]
@@ -213,18 +225,18 @@ def main():
                               ("undetected", f"not detected within {CAP:,} days")):
                 print(f"\n=== {name}: {title} ===")
                 print(s.pivot_table(index=["scenario", "t_star"], columns="detector", values=col)
-                      .reindex(order, level=0)[list(fv.DETECTORS)].to_string())
+                      .reindex(order, level=0)[list(DETS)].to_string())
         print("\n=== median delay on paths every detector catches after the break (ARL0 = 10,000) ===")
         print(common.pivot_table(index=["scenario", "t_star"], columns="detector", values="delay_median")
-              .reindex(order, level=0)[list(fv.DETECTORS)].to_string())
+              .reindex(order, level=0)[list(DETS)].to_string())
         print("\n=== share of those paths where the detector fires before theirs ===")
         print(common.pivot_table(index=["scenario", "t_star"], columns="detector", values="first_vs_ref")
-              .reindex(order, level=0)[list(fv.E_DETECTORS)].to_string())
+              .reindex(order, level=0)[list(DETS[1:])].to_string())
     print("\n=== checks (fresh null paths, seed 22) ===")
     for name, val, ok in checks(null, a.B):
         print(f"  {'PASS' if ok else 'FAIL'}  {name}: {val}")
-    plot_delay(tab, paths.FIGURES / f"exp14_delay_M{a.M}.png")
-    plot_false_alarms(null, paths.FIGURES / "exp14_false_alarms.png")
+    plot_delay(tab, paths.FIGURES / f"exp14_delay_M{a.M}{TAG}.png")
+    plot_false_alarms(null, paths.FIGURES / f"exp14_false_alarms{TAG}.png")
     print(f"\nwrote {stem.relative_to(paths.ROOT)}_{{summary,common}}.csv, figures/exp14_delay_M{a.M}.png, "
           "figures/exp14_false_alarms.png")
 

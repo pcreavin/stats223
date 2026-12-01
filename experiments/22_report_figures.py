@@ -176,6 +176,42 @@ def fig2(lv=0.95, t=400):
     print("fig2: detectors drawn:", l)
 
 
+# =========================================================================== fig3: what drives the gain
+FIG3_STEPS = [("theirs", "theirs"), ("sep_fix250_d250", "bet, fixed\n250-day window"),
+              ("sep_w250_d250", "+ restarts"), ("sep_full_d250", "+ full\nmemory"), ("sep_full_d1", "+ alarms\nfrom day 1"),
+              ("joint23_full_d1", "+ pooled\nbands")]
+FIG3_ROWS = [("paper", 0.85, 850, "paper's break, t* = 850", "#257de0"),
+             ("understated", 0.85, 400, "risk understated 15%, t* = 400", "#f47230"),
+             ("spillover", 1.75, 400, "spillover ×1.75 (joint only), t* = 400", "#00b894"),
+             ("link", 0.0, 400, "ignores the link (joint only), t* = 400", "#f2a600")]
+
+
+def fig3(lv=0.95):
+    a = pd.read_csv(paths.DERIVED / "exp20" / "summary.csv")
+    fig, ax = plt.subplots(figsize=(7.4, 3.4))
+    x = np.arange(len(FIG3_STEPS))
+    for fam, s, t, label, col in FIG3_ROWS:
+        h = a[np.isclose(a.level, lv) & (a.family == fam) & np.isclose(a.strength, s) & (a.t_star == t)].set_index("variant")
+        y = [100 * h.loc[v, "after"] for v, _ in FIG3_STEPS]
+        ax.plot(x, y, color=col, lw=1.8, marker="o", ms=5, mfc="white", mew=1.4, label=label)
+        ax.text(x[-1] + 0.12, y[-1], f"{y[-1]:.0f}", fontsize=7.5, color=INK2, va="center")
+        ax.text(x[0] - 0.12, y[0], f"{y[0]:.0f}", fontsize=7.5, color=INK2, va="center", ha="right")
+    ax.set_xticks(x, [l for _, l in FIG3_STEPS], fontsize=7.5)
+    ax.set_xlim(-0.5, len(x) - 0.5)
+    ax.set_ylabel("detected after the break (%)", fontsize=8, color=INK2)
+    ax.axvspan(0.5, 4.5, color=SHADE, lw=0, zorder=0)
+    ax.text(2.5, 2, "betting, in their structure (one detector on market misses, one on joint misses)", fontsize=7, color=INK2,
+            ha="center")
+    ax.set_ylim(0, 100)
+    _style(ax)
+    ax.legend(loc="upper left", fontsize=7, frameon=False, ncol=2, bbox_to_anchor=(0, 1.22))
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(OUT / f"fig3_ablation.{ext}", dpi=200)
+    plt.close(fig)
+    print("fig3 written")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fig", default="1")
@@ -184,6 +220,8 @@ def main():
         fig1()
     if "2" in a.fig:
         fig2()
+    if "3" in a.fig:
+        fig3()
 
 
 if __name__ == "__main__":

@@ -69,7 +69,10 @@ REGISTRY = [
     ("regraw", r"^exp18_regraw_regime_k(?P<s>\d+)_d100_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_E5001_s18000$"),
     ("zclust", r"^exp18_zclust_pt(?P<s>[\d.]+)_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_s2026$"),
     ("zrate", r"^exp18_zrate_(?P<scen>paper|medium|small|tiny)_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_s2026$"),
+    ("estim", r"^exp23_(?P<scen>est|true)_E(?P<s>\d+)_t(?P<t>none|\d+)_K1_a(?P<lv>[\d.]+)_M2000_n1000_s2026$"),
 ]
+ESTIM_NULL = ("est_null", "true_null")                       # exp 23 no-break sets (false alarms, not detection)
+ESTIM_ALL = ESTIM_NULL + ("est_break", "true_break")          # all exp 23 sets: reported separately, not in the counts
 Z_RATE_LAM = dict(paper=2.22, medium=1.65, small=1.27, tiny=1.15)     # sector-miss multiplier (strength axis)
 
 
@@ -82,8 +85,9 @@ def registry(families) -> pd.DataFrame:
             g = m.groupdict()
             family = {"fc": lambda: g["scen"], "regime": lambda: f"regime_u{float(g['u']):g}", "garch": lambda: g["scen"],
                       "slow": lambda: "slow", "reg2": lambda: f"regime_d{g['d']}_u1", "regraw": lambda: "regime_raw",
-                      "zclust": lambda: "z_cluster", "zrate": lambda: "z_rate"}.get(fam, lambda: fam)()
-            t = int(g["t"])
+                      "zclust": lambda: "z_cluster", "zrate": lambda: "z_rate",
+                      "estim": lambda: f"{g['scen']}_{'null' if g['t'] == 'none' else 'break'}"}.get(fam, lambda: fam)()
+            t = N if g["t"] == "none" else int(g["t"])
             s = Z_RATE_LAM[g["scen"]] if fam == "zrate" else float(g["s"])
             no_break = (fam == "paper" and (t >= N or np.isclose(s, 0.7)))
             rows.append(dict(name=f.stem, family="no_break" if no_break else family, strength=s, t_star=t,
@@ -294,8 +298,9 @@ def checks(reg, tab, cal, smoke) -> pd.DataFrame:
                    & (sh.t_star == int(float(r.t_star)))]
             if len(x):
                 diffs.append(abs(float(x.any_alarm.iloc[0]) - r.rejection))
-        out.append(("B5", f"their UC-only / Gini-only detection = exp 14 ({len(diffs)} cells)",
-                    f"max |diff| {max(diffs) if diffs else np.nan:.4f}", bool(diffs) and max(diffs) < 1e-9))
+        if diffs:                                    # only when the exp 14 sets are in this run's registry
+            out.append(("B5", f"their UC-only / Gini-only detection = exp 14 ({len(diffs)} cells)",
+                        f"max |diff| {max(diffs):.4f}", max(diffs) < 1e-9))
     e20 = paths.DERIVED / "exp20"
     n7, ok7 = 0, True
     for r in reg.itertuples():

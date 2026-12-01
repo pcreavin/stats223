@@ -214,7 +214,7 @@ def wins_vs(tab, ours, refs):
     """Per break path set: is `ours` significantly better / not different / worse than the best of `refs` there
     (the best reference picked per path set, which favours the references)?"""
     out = []
-    br = tab[~tab.family.isin(["no_break"])].drop_duplicates("name")
+    br = tab[~tab.family.isin(["no_break", *b.ESTIM_ALL])].drop_duplicates("name")
     for r in br.itertuples():
         days = b.load_days(r.name, False)
         if ours not in days or not all(x in days for x in refs):
@@ -229,7 +229,7 @@ def wins_vs(tab, ours, refs):
 
 def shortfall(tab, cands=("all3", "allmix23", "rate23", "sep", "selfmix"), specialists=("rate23", "sep", "selfmix")):
     """Per break path set: points of after-break detection below the best specialist there; summary per candidate."""
-    g = tab[~tab.family.isin(["no_break"]) & tab.detector.isin(set(cands) | set(specialists))]
+    g = tab[~tab.family.isin(["no_break", *b.ESTIM_ALL]) & tab.detector.isin(set(cands) | set(specialists))]
     piv = g.pivot_table(index="name", columns="detector", values="after")
     best = piv[list(specialists)].max(1)
     rows = []
@@ -242,7 +242,7 @@ def shortfall(tab, cands=("all3", "allmix23", "rate23", "sep", "selfmix"), speci
 
 def wins(tab):
     rows = []
-    br = tab[~tab.family.isin(["no_break"])]
+    br = tab[~tab.family.isin(["no_break", *b.ESTIM_ALL])]
     for (name, t), g in br.groupby(["name", "t_star"]):
         days = b.load_days(name, False)
         r0 = np.isfinite(days["theirs"]) & (days["theirs"] > t)
