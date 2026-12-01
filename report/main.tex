@@ -1,277 +1,347 @@
-\documentclass[11pt]{article}
-\usepackage[margin=1in]{geometry}
+\documentclass{article}
+\PassOptionsToPackage{numbers,compress}{natbib}
+\usepackage[preprint]{neurips_2025}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{booktabs,graphicx,xcolor}
 \usepackage[hidelinks]{hyperref}
-\usepackage[font=small,labelfont=bf]{caption}
 \graphicspath{{../docs/img/report/}{../docs/img/}}
-\setlength{\parskip}{4pt}
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
 \newcommand{\E}{\mathbb{E}}
 \newcommand{\Pinf}{\mathbb{P}_\infty}
 \newcommand{\Einf}{\mathbb{E}_\infty}
-\makeatletter\newcommand{\tabinput}[1]{\@@input tables/#1.tex }\makeatother  % table bodies from experiments/26
-% draft-2 helpers: pending numbers and figures that are not made yet (remove before submission)
-\newcommand{\todo}[1]{\textcolor{red}{[pending: #1]}}
-\newcommand{\fig}[3]{\IfFileExists{../docs/img/report/#1}{\includegraphics[width=#2\linewidth]{#1}}%
-  {\fbox{\parbox[c][0.16\textheight][c]{#2\linewidth}{\centering\small\textcolor{red}{figure to come:
-  \texttt{\detokenize{#1}}}\par #3}}}}
+\newcommand{\KL}{\mathrm{KL}}
+\makeatletter\newcommand{\tabinput}[1]{\@@input tables/#1.tex }\makeatother   % table bodies: experiments/26
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
 
 \title{Catching Broken Risk Models Faster:\\ E-Detectors for Systemic-Risk Surveillance}
-\author{Paul Creavin \and Sahil Koita\\[2pt] \small STATS 223 final project}
-\date{\today}
+\author{Paul Creavin \\ Stanford University \And Sahil Koita \\ Stanford University}
 
 \begin{document}
 \maketitle
 
-% ============================================================================ DRAFT 2 (outline + text)
-% Target: at most 6 pages. Budget per section in the comments. Draft 1 is in git history (commit 078d93e).
-
 \begin{abstract}
-% ~120 words
-Banks forecast tail risk every day, and regulators rely on those forecasts. Dimitriadis and Hoga (2026) monitor
-VaR and CoVaR forecasts with rolling-window detectors calibrated by simulation. We replicate their study and replace
-their window statistics with e-Shiryaev--Roberts detectors that bet against the forecaster on the same daily miss
-record. At the same 10\% false-alarm rate, betting catches more breaks and catches them sooner: 59\% vs 35\% of late
-breaks in the paper's own design, and significantly more in 494 of the 638 break scenarios we simulate (fewer in
-32). We map which failures
-can be detected at all, show that the gain comes from the betting statistic (late breaks) and from unlimited memory
-(early, small breaks), find that pooling the two miss series helps only when both move, and extend the comparison to
-several banks and to monitoring with no end date. The false-alarm guarantee needs no simulation.
+Banks forecast their tail risk every day, and supervisors check those forecasts against what actually happens.
+Dimitriadis and Hoga (2026) monitor a bank's Value-at-Risk (VaR) and its systemic risk (CoVaR) by counting forecast
+misses in a rolling one-year window, with thresholds set by simulation. We replace the window statistics with
+e-detectors: a running bet against the forecaster, placed on the same daily miss record, that alarms when the
+betting wealth is large. At the same false-alarm rate, betting catches more breaks and catches them sooner, for
+example 60\% against 35\% of late breaks in the paper's own simulation design, and significantly more in 494 of the 638
+break scenarios we simulate (fewer in 32). We trace the gain to two ingredients, restarting the bet every day and
+keeping all past evidence; map which kinds of model failure are detectable from the misses at all, including one that
+provably is not; extend the method to several banks under the paper's own threshold rule; and check it when the
+bank's model is estimated and when monitoring never stops.
 \end{abstract}
 
-% ---------------------------------------------------------------------------- 1. problem (0.6 p)
-\section{The problem}
+% ============================================================================ 1
+\section{Introduction}
 
-Each day a bank's model issues the market's Value-at-Risk, $\mathrm{VaR}_t$ (the $\beta$-quantile of tomorrow's loss
-of the S\&P 500 Financials index), and the bank's CoVaR, $\mathrm{CoVaR}_t$ (the $\alpha$-quantile of the bank's loss
-given that the market exceeds its VaR); we use $\alpha=\beta=0.95$. All we observe is which band the day falls in:
-\[
-Z_t=\begin{cases}0 & \text{market within VaR}\\ 1 & \text{market VaR miss, bank within CoVaR}\\
-2 & \text{joint miss}\end{cases}\qquad p=(0.95,\;0.0475,\;0.0025).
-\]
-If the forecasts are correct, $Z_1,Z_2,\dots$ are i.i.d.\ with law $p$ whatever the market does (their Proposition 1),
-so the null is fully specified: $H_0$: $Z_t\overset{\text{iid}}{\sim}p$; $H_1$: the law departs from $p$ after an
-unknown day $t^*$. A detector is a stopping time $\tau$; we want $\tau-t^*$ small and $\Pinf(\tau\le n)$ small.
+Every day a bank forecasts how much it could lose tomorrow. The Value-at-Risk (VaR) at level $\beta=0.95$ is the loss
+it expects to exceed only one day in twenty; regulators set capital on it. Since 2008 supervisors also care about
+\emph{systemic} risk: how badly a bank does when the whole financial sector is in distress, measured by its CoVaR, the
+quantile of the bank's loss on days when the sector exceeds its own VaR \citep{ab}. These forecasts come from
+statistical models fitted to past data, and models go stale: they are estimated in calm years and then meet a crisis,
+or a bank's exposure to the sector quietly grows. A supervisor wants an alarm soon after a model starts to understate
+risk, and rarely otherwise.
 
-\paragraph{Their detector.} Over the last $m=250$ days they combine a coverage statistic (the miss rate's distance
-from nominal) and a Gini coefficient of the gaps between misses (clustering), one detector on the market misses and one
-per bank on the joint misses. The Joint rule alarms when either crosses its threshold, set by simulation (their
-Algorithm 1) so that $\Pinf(\tau\le1000)\le10\%$, with a union bound across banks. This leaves open:
-(i)~how fast breaks are caught; (ii)~no alarm before day 250 and no guarantee after day 1,000; (iii)~their claim
-that e-values are ``overly conservative'', which they do not test; (iv)~which failures are detectable at all.
+The only thing the supervisor can check without trusting the bank's model is whether each forecast was exceeded.
+Dimitriadis and Hoga \citep{dh} (DH below) turn these exceedances (``misses'') into sequential monitors: every day they
+compute, over the last 250 days, how far the miss rate is from nominal and how clustered the misses are, and alarm
+when either statistic is too large. Their thresholds are set by simulation so that a correct model triggers a false
+alarm with probability at most 10\% over four years. They remark that betting-based ``e-values'' would be overly
+conservative for this task, but do not test it.
 
-% ---------------------------------------------------------------------------- 2. method (0.8 p)
-\section{Betting against the forecaster}
+We test it. Using exactly the information their detector uses, we ask four questions a supervisor would ask:
+(i)~can a betting detector catch a broken model sooner at the same false-alarm rate; (ii)~which kinds of model failure
+can be caught from the misses at all; (iii)~what should such a detector bet on, and why does it win; and (iv)~does this
+survive the conditions of real supervision: many banks, estimated models and monitoring with no end date.
 
-\paragraph{e-Shiryaev--Roberts.} Each day we bet on $Z_t$ at odds $q_t$ against the forecaster's $p$; the bet pays
-$L_t=q_t(Z_t)/p(Z_t)$, with $q_t$ chosen from $Z_1,\dots,Z_{t-1}$ only. A new bettor joins every day with \$1, so total
-wealth is $M_t=\sum_{k\le t}\prod_{j=k}^{t}L_j=(1+M_{t-1})L_t$, and we alarm at $\tau=\inf\{t:M_t\ge\gamma\}$
-(Shiryaev 1963; Roberts 1966; Shin, Ramdas and Rinaldo 2024). Because some bettor always starts near $t^*$, the break
-day need not be known.
-
-\paragraph{Guarantees.} Every bet is fair under $H_0$, so $M_t-t$ is a $\Pinf$-martingale and $\Einf M_t=t$. Hence
-$\Pinf(\max_{t\le n}M_t\ge\gamma)\le n/\gamma$ (Ville) and $\Einf\tau\ge\gamma$ (optional stopping), for any predictable
-bets and any average of such detectors. With no break, wealth therefore already sits near $t$ (Figure~\ref{fig:path}):
-crossing $\gamma\approx4{,}200$ at $t\approx400$ needs only about two nats of evidence, not $\log\gamma\approx8.4$.
-We report both the guaranteed $\gamma=n/\iota=10^4$ and, as the paper does, a calibrated $\hat\gamma$: the 90th
-percentile of $\max_{t\le1000}M_t$ over 20,000 exact i.i.d.\ null paths.
-
-\paragraph{Bets.} Our bettors see only $Z_t$, like theirs.
-\begin{itemize}\itemsep0pt
-\item \textbf{Rate mixture}: 23 constant bets that scale the market miss rate by $\{0.7,1,1.25,1.5,2,3\}$ and the
-bank's miss rate given a market miss by $\{1,1.5,2,3\}$, averaged with equal weights. The grid was fixed in advance
-and never tuned.
-\item \textbf{Self-exciting}: $\mathbb P(\text{miss today})=\sigma(a_t+b_tf_t)$, with $f_t$ an exponentially weighted
-share of recent misses and $(a_t,b_t)$ fitted online from the null; six memory settings averaged, none tuned.
-\item \textbf{Rate + self-exciting}: half the initial wealth on each, the robust default.
-\item \textbf{Separate bettors}: one Bernoulli rate mixture on the market misses and one on the joint misses; alarm when
-either crosses its threshold (the budget split as in their design).
+\paragraph{Contributions.}
+\begin{itemize}\itemsep1pt
+\item \textbf{A betting detector for VaR and CoVaR together} (\S\ref{sec:method}). It bets on the three-way daily
+outcome (no miss, market miss, joint miss) with a Shiryaev--Roberts restart, has a false-alarm guarantee for any
+horizon, and needs no simulation. To our knowledge it is the first anytime-valid monitor of systemic-risk forecasts.
+\item \textbf{Bets matched to how models fail}: a fixed mixture of miss-rate alternatives, separate bettors for the
+market and joint misses, a self-exciting bettor for clustered misses, and their equal-weight combination.
+\item \textbf{A map of what is detectable} (\S\ref{sec:map}): 20 ways a model can fail, each with a real-world story,
+from barely visible to obvious, and a proof that correlation-only contagion cannot be detected with one bank.
+\item \textbf{An explanation of the gain} (\S\ref{sec:why}): going from their detector to ours one change at a time
+shows that restarting the bet wins late breaks and unlimited memory wins weak ones, while pooling the two kinds of miss
+helps only when both move.
+\item \textbf{Several banks and realistic conditions} (\S\ref{sec:banks}--\ref{sec:real}): with their structure and
+their own threshold rule, betting still wins for five banks; with an estimated model every calibrated detector raises
+more false alarms, and the guaranteed threshold absorbs this.
 \end{itemize}
-With several banks we keep their structure: one detector on the market misses and one per bank on the joint
-misses (\S\ref{sec:banks}).
 
-\begin{center}\small
-\begin{tabular}{p{0.24\linewidth}p{0.33\linewidth}p{0.33\linewidth}}
+% ============================================================================ 2
+\section{Problem formulation}\label{sec:setup}
+
+\paragraph{Observations.} On day $t$ the market (a sector index) loses $X_t$ and banks $k=1,\dots,K$ lose
+$Y_{k,t}$. The day before, the forecaster issues $\mathrm{VaR}_t$, the $\beta$-quantile of $X_t$, and
+$\mathrm{CoVaR}_{k,t}$, the $\alpha$-quantile of $Y_{k,t}$ given $X_t\ge\mathrm{VaR}_t$, both conditional on its
+information $\mathcal G_{t-1}$. We use $\alpha=\beta=0.95$ (results at 0.90 are in the appendix). The supervisor sees
+only which band each day falls in:
+\[
+Z_{k,t}=\mathbf 1\{X_t\ge\mathrm{VaR}_t\}+\mathbf 1\{X_t\ge\mathrm{VaR}_t,\ Y_{k,t}\ge\mathrm{CoVaR}_{k,t}\}
+\in\{0,1,2\},
+\]
+i.e.\ no miss, a market miss only, or a joint miss. With one bank we write $Z_t$.
+
+\paragraph{The null.} If the forecasts are correct, the definitions of VaR and CoVaR give
+$P(Z_{k,t}=z\mid\mathcal G_{t-1})=p(z)$ with $p=(\beta,\ (1-\beta)\alpha,\ (1-\beta)(1-\alpha))=(0.95,0.0475,0.0025)$,
+whatever the market is doing. Each band sequence is therefore i.i.d.\ $p$ and independent of the past (DH, Proposition
+1). With one bank the null is a \emph{single, fully specified} distribution, which will let us calibrate exactly.
+With $K>1$ banks each $Z_k$ is still i.i.d.\ $p$, but how the banks' joint misses depend on each other on the same day
+is not specified by the forecasts; it is an unknown nuisance.
+
+\paragraph{The alternative.} Before an unknown day $t^*$ the forecasts are correct. After it the band law can be
+anything: a higher miss rate, more joint misses only, misses that cluster in time, or several at once. The alternative
+is therefore composite and nonparametric, and the post-break bands need not be independent.
+
+\paragraph{The task and its losses.} This is sequential change detection: the supervisor looks every day, so the
+detector is a stopping time $\tau$ with respect to the filtration $\mathcal F_t=\sigma(Z_1,\dots,Z_t)$ (a one-off test
+repeated daily would accumulate false rejections). We use two criteria.
+\begin{itemize}\itemsep1pt
+\item \textbf{Fixed horizon} (DH's setting): the false-alarm probability over $n=1000$ days must satisfy
+$\Pinf(\tau\le n)\le\iota=10\%$, where $\Pinf$ is the law with no break. Subject to this we want a high probability
+of detecting the break after it happens, $P_{t^*}(t^*<\tau\le n)$, and a short delay $\tau-t^*$. An alarm before
+$t^*$ has seen only null data and does not count as detection.
+\item \textbf{No end date} (real supervision): the mean time to a false alarm must satisfy
+$\mathrm{ARL}_0=\Einf\tau\ge10{,}000$ days (about one false alarm in 40 years), and we want a short delay
+\citep{lorden,pollak}.
+\end{itemize}
+We report delays as medians on the paths that every compared detector catches, so that differences are paired.
+
+% ============================================================================ 3
+\section{Method: betting against the forecaster}\label{sec:method}
+
+\paragraph{The e-Shiryaev--Roberts detector.} Each day we bet on $Z_t$ at odds $q_t$ against the forecaster's odds
+$p$: one unit of wealth pays $L_t=q_t(Z_t)/p(Z_t)$, where $q_t$ may depend only on $Z_1,\dots,Z_{t-1}$. A new bettor
+joins every day with one unit and reinvests everything, so total wealth is
+\[
+M_t=\sum_{s=1}^{t}\prod_{j=s}^{t}L_j=(1+M_{t-1})\,L_t,\qquad M_0=0,
+\]
+and we alarm at $\tau=\inf\{t:M_t\ge\gamma\}$. Under the null every bet is fair, $\Einf[L_t\mid\mathcal F_{t-1}]=1$,
+so $M_t-t$ is a martingale; Ville's inequality then gives $\Pinf(\max_{t\le n}M_t\ge\gamma)\le n/\gamma$ and optional
+stopping gives $\Einf\tau\ge\gamma$, for any predictable bets and any average of such detectors \citep{shin}. With a
+fixed $q$ this is the Shiryaev--Roberts procedure \citep{shiryaev,roberts}. Restarting a bettor every day means one of
+them always starts near the unknown break.
+
+\paragraph{Two thresholds.} The \emph{guaranteed} threshold $\gamma=n/\iota=10^4$ needs no simulation and controls
+false alarms over any horizon, but is loose. Since DH calibrate by simulation, we also report a \emph{calibrated}
+$\hat\gamma$: because the null is fully specified we simulate 20,000 exact i.i.d.\ $p$ sequences and take the 90th
+percentile of $\max_{t\le1000}M_t$. One consequence is worth stating, because it sets how much evidence a break must
+supply: with no break $\Einf M_t=t$, so wealth already sits near $t$ (Figure~\ref{fig:path}), and crossing
+$\hat\gamma\approx4{,}200$ at day $t$ needs only about $\log(\hat\gamma/t)$ nats beyond that, roughly two at $t=400$,
+not $\log\hat\gamma\approx8.3$.
+
+\paragraph{What to bet on.} The bet is the only design choice, and the null gives no guidance about it. We use four bets,
+each aimed at a way models fail; all were fixed before the experiments in \S\ref{sec:map} and none was tuned.
+\begin{itemize}\itemsep1pt
+\item \textbf{Rate mixture} (models that understate risk). A grid of 23 constant alternatives that scale the market
+miss rate by $\{0.7,1,1.25,1.5,2,3\}$ and the bank's miss rate given a market miss by $\{1,1.5,2,3\}$; we average the
+23 detectors. The grid includes ``market unchanged, joint misses up''.
+\item \textbf{Separate bettors} (failures of the bank's systemic risk only). DH's own structure: one bettor on the
+market misses (rate $\times1.5,2,3$) and one on the joint misses ($\times1.5,2,3,5$), alarming when either crosses
+its threshold, with the false-alarm budget split equally.
+\item \textbf{Self-exciting bettor} (misses that cluster). It bets $P(\text{miss today})=\sigma(a_t+b_tf_t)$, where
+$f_t$ is an exponentially weighted share of recent misses and $(a_t,b_t)$ is refitted each day by online logistic
+regression from the null; six memory settings are averaged.
+\item \textbf{Combined} (failure type unknown). An equal-weight average of the three, $\frac13$ each, as a single
+mixture. Its weights were fixed when it was defined, but its ingredients were chosen after seeing which bet wins where,
+so we fixed its definition before running the robustness checks, the estimated-model study and the no-end-date
+experiments (\S\ref{sec:bet}, \S\ref{sec:real}).
+\end{itemize}
+
+\paragraph{Several banks.} Because the banks' joint dependence is unknown, no single bet on all banks together has a
+known null. We keep DH's structure: one detector on the market misses and one on each bank's joint misses, alarm
+when any crosses. Each is a betting detector, and thresholds follow DH's own rule (their Algorithm 1): the same tail
+quantile for both kinds of detector, chosen so that $P(\text{market})+K\,P(\text{bank})-K\,P(\text{both})=10\%$ on
+exact i.i.d.\ paths of a single market--bank pair. Like theirs, this needs no model of the banks' dependence.
+
+% ============================================================================ 4
+\section{Experimental design}\label{sec:design}
+
+\paragraph{Why simulation.} Real data have no labels: nobody knows whether or when a bank's model broke. Public bank
+data are also thin, mostly yearly counts of VaR exceptions in annual reports and charts in regulatory disclosures,
+with no CoVaR. Like DH we therefore evaluate on simulated markets where the break is known.
+
+\paragraph{Market and forecaster.} DH's design: a sector index and $K$ banks follow a DCC-GARCH model with Student-$t_5$
+shocks (GARCH $(\omega,\alpha,\beta)=(0.1,0.1,0.7)$, DCC $(0.1,0.7)$, correlation 0.5). The forecaster runs the
+same model with the true pre-break parameters, so before $t^*$ the forecasts are exactly correct.
+
+\paragraph{Failures.} We break the model in 20 ways (Table~\ref{tab:catalogue}), each at several strengths from
+barely visible to obvious, at $t^*\in\{0,400,700,850,950\}$. They fall into three kinds, which is the main axis of
+the results: \emph{rate} failures, where the forecasts understate risk and misses become more common; \emph{joint-only}
+failures, where the market forecast stays right and only the bank's systemic risk is understated; and \emph{timing}
+failures, where the miss rate stays nominal but misses cluster, because a bank that recalibrates to pass a miss-count
+test can still have the wrong dynamics.
+
+\begin{table}[t]\centering\small
+\caption{The failure catalogue (20 types; full grids in the repository).}\label{tab:catalogue}
+\begin{tabular}{p{0.30\linewidth}p{0.46\linewidth}l}
 \toprule
- & Their detector & e-detector\\ \midrule
-Statistic & coverage + Gini in a 250-day window & wealth from daily bets\\
-Memory & 250 days & every start day\\
-Earliest alarm & day 250 & day 1\\
-False alarms & $\le10\%$ by simulation, over $n$ days & $\le10\%$ guaranteed for any horizon, or calibrated\\
-Needs an alternative & no & yes ($q_t$), mitigated by mixing\\
+Failure & Real-world story & Kind\\ \midrule
+Persistence rises (DH's break) & entering a crisis: more risk, lasting longer & rate\\
+Risk understated by $u$ & optimistic calibration, short estimation window & rate\\
+Market VaR understated only & the market model is stale, the CoVaR model is right & rate\\
+Bank losses $\kappa\times$ on stress days & fire sales, funding runs (2008) & joint only\\
+Model ignores the systemic link & the bank models its own risk, not its co-movement & joint only\\
+Correlations rise & ``correlations go to one'' in a crisis & joint only\\
+Calm/turbulent regimes & risk-on/risk-off, COVID, tariff shocks & timing\\
+Longer or sharper volatility & stress lingers, or headline-driven shocks & timing\\
+Smoothed or static risk model & RiskMetrics-style or historical-simulation VaR & timing\\
+Gaussian model, fat-tailed market & normal-distribution models & mixed\\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{table}
 
-% ---------------------------------------------------------------------------- 3. replication (0.2 p)
-\section{Replication}
-We ported their method to Python. Against their unchanged R code the detectors and threshold selection agree to
-$6\times10^{-15}$; all 48 critical values are within Monte Carlo error; Tables 1--2 match within $\pm1.1$ points in
-all 14 cells; all 192 power and delay cells of Figures 2--3 are within $3\sigma$; on the real data our detector paths
-match theirs to $7\times10^{-16}$. Their detector is our baseline throughout.
+\paragraph{Protocol.} Each scenario has 2,000 paths of 1,000 days, and every detector sees the same paths. Every
+detector is held to the same 10\% false-alarm rate (theirs by DH's published thresholds, ours by $\hat\gamma$), and
+we check on separate no-break paths that each one achieves it (9--11\%). Comparisons with theirs use McNemar's test
+per scenario; scenarios share random draws, so counts of significant differences are descriptive. Our Python port of
+DH's method matches their R code to $6\times10^{-15}$, all 48 of their critical values within Monte Carlo error, their
+Tables 1--2 within 1.1 points and all 192 power and delay cells of their Figures 2--3 within $3\sigma$; their detector,
+run from our simulated bands, reproduces their alarm days exactly.
 
-% ---------------------------------------------------------------------------- 4. results
+% ============================================================================ 5
 \section{Results}
-\paragraph{Design.} Their DGP: a market index and $K$ banks follow a DCC-GARCH-$t_5$ model; the forecaster uses the
-true pre-break parameters. We break it in 20 ways (Table~\ref{tab:map}), at strengths from barely visible to obvious and
-at $t^*\in\{0,400,700,850,950\}$: 640 break scenarios, 2,000 paths of 1,000 days each, both levels. Every detector
-sees the same paths and is held to a 10\% false-alarm rate. We report the share of paths that alarm \emph{after}
-the break (an earlier alarm saw only null data) and delays on the paths every detector catches.
 
-% ---- 4.1 the paper's break (0.5 p)
-\subsection{The paper's break}
+\subsection{The paper's own break}\label{sec:paper}
 
 \begin{figure}[t]\centering
-\fig{fig1_two_detectors.pdf}{0.9}{}
-\caption{Two detectors, one path (the paper's break at day 400, the path with the median delay difference). Top: daily
-misses. Middle: their two window statistics divided by their thresholds; neither can alarm before day 250. Bottom:
-our wealth; with no break its expectation is the day number (dashed), so it starts near $\log_{10}t$, crosses
-$\hat\gamma$ on day 605 (theirs: 635) and keeps growing.}
+\includegraphics[width=\linewidth]{fig1_two_detectors.pdf}
+\caption{Two detectors, one path (DH's break at day 400; the path whose difference in alarm day is the median one).
+Top: daily misses. Middle: their two window statistics divided by their thresholds; neither can alarm before day 250.
+Bottom: our wealth; with no break its expectation is the day number (dashed), so it starts near $\log_{10}t$, crosses
+$\hat\gamma$ on day 605 (theirs: day 635) and keeps growing.}
 \label{fig:path}
 \end{figure}
 
 \begin{table}[t]\centering\small
-\caption{The paper's break (GARCH and DCC persistence $0.7\to\beta_{\text{post}}$), level 0.95, 2,000 paths: share
-detected after the break (\%) and median delay (days) on the paths every detector catches.}
+\caption{DH's break (GARCH and DCC persistence $0.7\to\beta_{\text{post}}$, $\beta_{\text{post}}=0.85$ unless stated),
+2,000 paths: share detected after the break (\%) and median delay (days) on the paths every detector catches.}
 \label{tab:paper}
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lcccc@{\qquad}cccc}
 \toprule
  & \multicolumn{4}{c}{detected after the break (\%)} & \multicolumn{4}{c}{median delay (days)}\\
-Break & theirs & rate & rate + self & separate & theirs & rate & rate + self & separate\\ \midrule
+Break & theirs & rate & rate+self & separate & theirs & rate & rate+self & separate\\ \midrule
 \tabinput{tab_paper}
 \bottomrule
 \end{tabular}
 \end{table}
 
-At the same false-alarm rate, every betting detector catches more breaks at every break day, and the gap widens the
-later the break: at $t^*=850$ the rate mixture catches 59.5\% against their 35.3\% (Table~\ref{tab:paper}). On the paths
-every detector catches it is 34--47 days faster mid-sample, and for a break at day 0, which they cannot flag before day
-250, 95 days faster (155 vs 250). Our detectors spend slightly more of their false-alarm budget late in the sample than
-theirs (2.7\% vs 1.6\% of no-break paths alarm after day 850), so at most about one point of these gains is chance.
-Figure~\ref{fig:path} shows the mechanism on one path.
+DH's simulations use one kind of break: the GARCH and correlation dynamics become more persistent, as when entering a
+crisis. At the same false-alarm rate every betting detector catches more of these breaks at every break day, and the gap
+widens the later the break (Table~\ref{tab:paper}): at $t^*=850$ the rate mixture catches 59.5\% against their 35.3\%.
+On the paths every detector catches it is 34--47 days faster mid-sample, and 95 days faster for a break at day 0, which
+their window cannot flag before day 250. Our detectors spend slightly more of their false-alarm budget late in the
+sample (2.7\% vs 1.6\% of no-break paths alarm after day 850), so at most about one point of these gains is chance.
+Figure~\ref{fig:path} shows the mechanism on one path: their window statistic is diluted by pre-break days and
+forgets, while the bettor that started near the break keeps compounding.
 
-% ---- 4.2 which failures are detectable (1.0 p)
-\subsection{Which failures can be detected?}
+\subsection{Which failures can be detected?}\label{sec:map}
 
 \begin{figure}[t]\centering
-\fig{fig2_detectability.pdf}{1.0}{}
-\caption{Detection after the break against break strength, for six ways the model can fail ($t^*=400$, level 0.95,
-2,000 paths per point, every detector at a 10\% false-alarm rate). ``none'' is the no-break false-alarm rate; the
-shaded band (below 15\%) is indistinguishable from it.}
+\includegraphics[width=\linewidth]{fig2_detectability.pdf}
+\caption{Detection after the break against break strength for six of the 20 failure types ($t^*=400$, 2,000 paths
+per point, every detector at a 10\% false-alarm rate). ``none'' is the no-break false-alarm rate; below 15\% (shaded)
+a detector is indistinguishable from chance.}
 \label{fig:dose}
 \end{figure}
 
-\begin{table}[t]\centering\small
-\caption{Scorecard: share detected after a break at day 400 (\%), level 0.95. ``Best'' is the best e-detector; its
-descriptive class is \emph{not detectable} ($\le15\%$), \emph{weak} (15--35\%), \emph{detectable} (35--75\%) or
-\emph{reliable} ($>75\%$). All break days, strengths and both levels are in the repository.}
-\label{tab:map}
-\begin{tabular}{llcccl}
-\toprule
-Failure & Type & Theirs & Rate + self & Separate & Best e-detector\\ \midrule
-\tabinput{tab_map}
-\bottomrule
-\end{tabular}
-\end{table}
+A supervisor needs to know not only which detector is best but which failures can be caught from the misses at all.
+Figure~\ref{fig:dose} and Table~\ref{tab:map} (appendix) answer this for all 20 failure types.
 
-Figure~\ref{fig:dose} and Table~\ref{tab:map} sort failures into three kinds. \textbf{Rate failures}, where the model
-understates risk, are detectable from about 10\% understatement (market misses $1.3\times$ nominal) and reliable from
-20\%; the rate bets win, by 12--15 points over theirs in between (41\% vs 28\% at 10\%, 89\% vs 77\% at 20\%). \textbf{Timing failures}, where the
-miss rate stays nominal but misses cluster, are detectable only when the clustering persists for weeks: calm/turbulent
-regimes, long volatility spells, bursts of several weeks. There the self-exciting bettor wins clearly (84\% vs 58\% for
-$\times10$ regimes; 76\% vs 48\% for bursts), while one-to-three-day bursts reach at most 24\% and smoothed (EWMA) risk models stay
-at the false-alarm floor for every detector. \textbf{Joint-only failures}, where only the bank's conditional risk is wrong,
-become detectable once the bank loses about $1.5\times$ more than modelled on stress days. Here pooling the two bands
-hurts, because every pooled bet pays for the market band, which carries no signal; their split design, and our separate
-bettors (one on the market misses, one on the joint misses), avoid this. The separate bettors detect 63\% vs their 51\%
-at $1.5\times$, and 56\% vs 46\% when the bank ignores the link altogether.
+\textbf{Rate failures} are detectable from about 10\% understatement of risk (market misses $1.3\times$ nominal) and
+reliable from 20\%; the rate bets lead theirs by 12--15 points in between (41\% vs 28\% at 10\%, 89\% vs 77\% at 20\%).
+\textbf{Timing failures} at a nominal miss rate are detectable only when clustering persists for weeks: calm/turbulent
+regimes, long volatility spells, bursts of several weeks. There the self-exciting bettor wins clearly (84\% vs 58\%
+for regimes with ten times the variance; 76\% vs 48\% for bursts), while one-to-three-day bursts reach at most 24\%
+and smoothed risk models stay at chance for every detector. \textbf{Joint-only failures} become detectable once the
+bank loses about $1.5\times$ more than modelled on stress days; here the separate bettors win (63\% vs their 51\%) and
+the pooled rate mixture only ties theirs, for a reason we explain in \S\ref{sec:why}. A Gaussian model in a
+fat-tailed market fails in opposite directions: its market VaR is too \emph{conservative} at 95\% while its CoVaR is
+too low, so only bets that ignore the quiet band do well (separate 34\%, theirs 28\%).
 
-Two failures cannot be detected by any method we tried, and one of them provably so. If correlations rise while every
-marginal forecast stays correct, the joint-miss probability is capped by the bank's own miss probability: with
-$K=1$ it can rise to at most $1.64\times$ nominal at level 0.95, less than half a nat of evidence per 1,000 days, and
-every detector stays at 7--12\%. A Gaussian risk model in a $t_5$ market is the other hard case: its market VaR is
-\emph{too conservative} at the 95\% level (fewer misses) while its CoVaR is too low (more joint misses), so the two
-bands move in opposite directions. A pooled bet is pulled both ways and gets 23--26\%; their two-sided coverage test
-reaches 28\% and the separate joint-miss bettor, which ignores the quiet market band, 34\%.
+One failure cannot be detected by any method from these data, and this can be shown directly.
 
-Over all 638 break path sets (20 failure types, five break days, both levels), rate + self-exciting is significantly
-better than theirs in 482, no different in 111 and worse in 45 (McNemar test per path set, $p<0.05$; the path sets
-share random draws, so these counts are descriptive, not independent tests); 44 of the 45 are joint-only failures or
+\begin{proposition}[Correlation-only contagion is nearly invisible with one bank]\label{prop:contagion}
+Suppose that after $t^*$ the market forecast stays correct and the bank's marginal loss distribution is unchanged,
+and only the dependence between market and bank changes, while the forecaster's correlation does not fall below its
+pre-break value. Then the post-break band law $r_t$ satisfies $r_t(1)+r_t(2)=1-\beta$ and
+$r_t(2)\le\bar c:=P(Y_t\ge\mathrm{CoVaR}^0_t\mid\mathcal G_{t-1})$, the bank's own probability of exceeding the
+pre-break CoVaR. For any predictable bet, the expected log-wealth gain per day is at most
+$\bar D=\max\{\KL(r\,\|\,p): r(1)+r(2)=1-\beta,\ r(2)\le\bar c\}$.
+\end{proposition}
+\begin{proof}
+A joint miss requires $Y_t\ge\mathrm{CoVaR}_t\ge\mathrm{CoVaR}^0_t$, so $r_t(2)\le\bar c$ whatever the dependence
+(the Fr\'echet bound); the market band is unchanged because its forecast is. For any bet $q$, $\E_{r}\log(q/p)=
+\KL(r\|p)-\KL(r\|q)\le\KL(r\|p)$.
+\end{proof}
+In DH's market $\bar c$ is $1.64\times$ the nominal joint-miss rate at level 0.95, so $\bar D$ is 0.45 nats per 1,000
+days (2.26 at level 0.90): over four years no bettor can expect even the two nats needed to cross $\hat\gamma$.
+Simulations agree: with correlations rising from 0.5 to 0.9 every detector, theirs included, stays at 7--14\%.
+
+Over all 638 break scenarios (20 failure types, five break days, both levels) the rate + self-exciting detector is
+significantly better than theirs in 482, no different in 111 and worse in 45; 44 of the 45 are joint-only failures or
 the Gaussian model, exactly where the separate bettors win. No single bet is best everywhere (\S\ref{sec:bet}).
 
-% ---- 4.3 what drives the gain (0.5 p)
-\subsection{What drives the gain}
+\subsection{Why betting wins}\label{sec:why}
 
 \begin{figure}[t]\centering
-\fig{fig3_ablation.pdf}{0.95}{bars: effect of betting, memory, day-1 start and pooling on detection after the break}
-\caption{From their detector to ours, one change at a time (level 0.95, 2,000 paths, every variant at 10\% false
-alarms). Shaded: betting detectors with their structure (one detector on market misses, one on joint misses, alarm when
-either crosses).}
+\includegraphics[width=\linewidth]{fig3_ablation.pdf}
+\caption{From their detector to ours, one change at a time (2,000 paths, every variant held to a 10\% false-alarm
+rate). Shaded: betting detectors with their structure, one detector on market misses and one on joint misses.}
 \label{fig:ablation}
 \end{figure}
 
-Figure~\ref{fig:ablation} starts from their detector and changes one thing at a time, each variant held to a 10\%
-false-alarm rate. Swapping their coverage + Gini statistic for a one-sided likelihood ratio over the same fixed
-250-day window adds 1--9 points. \emph{Restarting} a bettor every day inside that window is what wins late breaks: at
-$t^*=850$ their window is still mostly pre-break data, while one of our bettors starts at the break (37\% $\to$ 56\%).
-\emph{Unlimited memory} is what wins earlier, weaker breaks, by 9--11 points, because evidence keeps accumulating past
-250 days. Alarming from day 1 lowers detection after the break by 1--2 points but makes breaks before day 250 visible
-about 100 days sooner. \emph{Pooling} the two miss series into one bettor helps by 1--5 points when both move and costs
-9--13 points when only the joint misses move. Their split design is therefore right for systemic, joint-only failures;
-what loses is the window statistic and its 250-day memory.
+To build a good detector one needs to know which of its ingredients matter. Figure~\ref{fig:ablation} starts from
+their detector and changes one thing at a time. Replacing their statistic (miss-rate distance plus a clustering
+measure) by a one-sided likelihood ratio over the same fixed 250-day window adds 1--9 points. \emph{Restarting} a
+bettor every day inside that window wins late breaks: at $t^*=850$ their window is still mostly pre-break data, while
+one of our bettors starts at the break (37\% $\to$ 56\%). \emph{Unlimited memory} wins earlier, weaker breaks, by 9--11
+points, because evidence keeps accumulating past 250 days. Alarming from day 1 lowers detection after a break by 1--2
+points but makes breaks before day 250 visible about 100 days sooner. \emph{Pooling} the two kinds of miss into one
+bettor helps by 1--5 points when both move and costs 9--13 points when only the joint misses move.
 
-% ---- 4.4 choosing the bet (0.3 p)
+\begin{remark}[Why pooling costs on joint-only failures]\label{rem:pool}
+An average of $G$ detectors satisfies $M_t\ge\max_g M^{(g)}_t/G$, so it needs at most $\log G$ more evidence than its
+best member, and in a typical path about that much. The 23-bet pooled grid contains the ideal bet for a joint-only
+failure (``market unchanged, joint misses $\times3$''), which gains 3.5 nats per 1,000 days, but carries an entry cost of
+$\log 23\approx3.1$ nats; the separate joint-miss bettor has four bets, costing $\log4\approx1.4$. The difference, about
+500 days of evidence, is the 10-point gap. A grid with no matching bet, such as 12 bets that all raise the market miss
+rate, pays instead every day, $\KL(r\|q)$ for its best bet $q$, and loses badly (47\% vs their 74\% for spillover
+$\times1.75$).
+\end{remark}
+
+Their split into a market detector and joint detectors is therefore the right structure for systemic failures; what
+loses is the window statistic and its 250-day memory.
+
 \subsection{Choosing the bet, and robustness}\label{sec:bet}
-The bet is the one real design choice. Rate bets win rate failures, separate bettors win joint-only failures and the
-self-exciting bettor wins timing failures; an earlier grid of 12 rate bets, all raising the market miss rate, lost every
-joint-only break (spillover $\times1.75$: 47\% vs their 74\%), which the 23-bet grid, fixed in advance, does not (75\%).
-Because the failure type is unknown in practice we also report a \emph{combined} detector, an equal-weight average of the
-three (rate, separate and self-exciting bets, $\frac13$ each). Its weights were fixed when it was defined and never tuned,
-but its ingredients were chosen after seeing which specialist wins where, so we froze its definition before the
-robustness checks below and the estimated-parameter study. It is significantly better than theirs in 494 of the 638 break
-path sets and worse in 32, and it falls short of the best specialist by a median of 1.2 points (worst case 17, on
-joint-only failures).
 
-\paragraph{Robustness.} (i)~Against their best variant chosen after the fact for each path set (full, coverage only or
-Gini only), the combined detector is still better in 452 and worse in 47. (ii)~At the guaranteed threshold
-$\gamma=10^4$, with no simulation, our detectors raise a third of their false alarms (3--4\% vs 10\%) and are roughly even
-with them (277 better, 217 worse): calibration buys the detection gain, the guarantee buys safety. (iii)~Moving
-$\hat\gamma$ by $\pm2$ bootstrap SE changes detection by at most 1.8 points. (iv)~On fresh paths (a new seed, after the
-freeze) the gap to theirs replicates in 287 of 288 cells within 3 SE (e.g.\ 24.2 vs 24.5 points for the paper's break at
-$t^*=850$). (v)~The conclusions hold at level 0.90.
+Rate bets win rate failures, separate bettors win joint-only failures and the self-exciting bettor wins timing
+failures. Since the type of failure is unknown in practice, the combined detector averages the three. It is
+significantly better than theirs in 494 of the 638 break scenarios and worse in 32, and it falls short of the best
+single bet by a median of 1.2 points (worst case 17, on joint-only failures).
 
-\paragraph{Estimated parameters.} Correct forecasts are an assumption: a bank estimates its model. If it fits its
-GARCH-$t$/DCC model once on a pre-sample and then monitors with those estimates (Table~\ref{tab:estim}), every calibrated
-detector, theirs included, raises more false alarms than its nominal 10\%: about 12\% after 2,500 days of estimation and
-19--21\% after 500, because each path's miss rate is now slightly off. The guaranteed threshold absorbs this (4--10\%).
-Detection of the paper's break is almost unchanged, and so is the gap to theirs.
+\paragraph{Robustness.} (i)~Against their best variant chosen after the fact for each scenario (their full detector, its
+miss-rate part alone, or its clustering part alone), the combined detector is still better in 452 scenarios and worse in
+47. (ii)~At the guaranteed threshold $\gamma=10^4$, with no simulation, our detectors raise about a third of their false
+alarms (3--4\% vs 10\%) and are roughly even with them (277 better, 217 worse): calibration buys the detection gain, and the
+guarantee buys safety. (iii)~Moving $\hat\gamma$ by two bootstrap standard errors in either direction changes detection by
+at most 1.8 points. (iv)~On fresh simulated paths, run after the combined detector was fixed, the difference between ours
+and theirs replicates in 287 of 288 cells within three standard errors (e.g.\ 24.2 and 24.5 points for DH's break at
+$t^*=850$). (v)~The conclusions hold at level 0.90 (appendix).
 
-\begin{table}[t]\centering\small
-\caption{The bank estimates its model on a pre-sample (level 0.95, 2,000 paths): no-break false alarms (\%) at the
-thresholds calibrated for correct forecasts, and detection after the paper's break at $t^*=850$ (\%).}
-\label{tab:estim}
-\begin{tabular}{lccccc}
-\toprule
- & theirs & rate & separate & combined & combined, $\gamma=10^4$\\ \midrule
-\tabinput{tab_estim}
-\bottomrule
-\end{tabular}
-\end{table}
-
-% ---- 4.5 several banks (0.4 p)
 \subsection{Several banks}\label{sec:banks}
-With $K$ banks each bank's band sequence is i.i.d.\ $p$ under correct forecasts, but the null says nothing about how
-the banks' joint misses depend on each other (in the simulated market they crash together far more often than
-independence would give). No single bet on all banks is therefore valid. We keep \emph{their} structure, one detector on
-the market misses and one on each bank's joint misses, alarm when any crosses, and only replace each window statistic
-with a betting detector (full memory, alarms from day 1). Thresholds follow their Algorithm 1 rule: the same tail
-quantile for both kinds of detector, chosen so that $P(\text{VaR})+K\,P(\text{CoVaR})-K\,P(\text{both})=10\%$ on exact
-i.i.d.\ paths of a single market--bank pair, so like theirs it needs no market model. Table~\ref{tab:banks} uses $K=5$.
 
 \begin{table}[t]\centering\small
-\caption{Five banks, level 0.95, 2,000 paths: share detected after the break (\%). Same structure and threshold rule as
-theirs; only the statistic differs. ``Guaranteed'': Ville thresholds (5\% of the budget to the market detector, 1\%
-to each bank), no simulation.}
+\caption{Five banks, 2,000 paths: share detected after the break (\%). Same structure and threshold rule as theirs; only
+the statistic differs. ``Guaranteed'': Ville thresholds (5\% of the budget to the market detector, 1\% to each bank).}
 \label{tab:banks}
 \begin{tabular}{lccc}
 \toprule
@@ -281,77 +351,121 @@ to each bank), no simulation.}
 \end{tabular}
 \end{table}
 
-With the structure and threshold rule held fixed, betting detects 10--17 points more in every scenario while raising
-fewer false alarms, and like theirs it names the failing bank (bank 1 raises 80--100\% of the alarms when it alone
-fails). The guaranteed version is conservative (2.7\% false alarms). Combining per-bank detectors by averaging, as Mei
-(2010) suggests for many streams, dilutes a single failing bank (Xie and Siegmund 2013): 75\% vs 85\% for the maximum
-when one bank fails.
+A supervisor watches many banks and needs to know which one failed. With five banks (Table~\ref{tab:banks}) and DH's
+structure and threshold rule held fixed, betting detects 10--17 points more in every scenario while raising fewer
+false alarms (7.4\% vs 8.8\%), and like theirs it names the failing bank: when bank 1 alone fails, its detector raises
+80--100\% of the alarms. The guaranteed version is conservative (2.7\% false alarms). Averaging the banks' detectors
+instead, as suggested for many data streams \citep{mei}, dilutes a single failing bank \citep{xs}: 75\% vs 85\% for
+the maximum.
 
-% ---- 4.6 no end date (0.4 p)
-\subsection{Monitoring with no end date}
-A supervisor never stops monitoring, so we also match every detector on the average run length with no break,
-$\mathrm{ARL}_0=10{,}000$ days (about one false alarm in 40 years), calibrated on 2,000 no-break paths of up to 80,000
-days; their thresholds are rescaled by $s=1.031$, and for our detectors $\gamma=10^4$ alone would already guarantee
-$\mathrm{ARL}_0\ge10{,}000$ by optional stopping (on fresh paths it gives 12,400--14,400). Breaks are simulated directly
-on $Z_t$ with the miss-rate multipliers measured from the GARCH breaks, at day 500 (Table~\ref{tab:ned}). The smaller the
-break, the larger our edge: the rate mixture is 17\% faster at the paper's size and 24--26\% faster for small and tiny
-breaks, because their 250-day window caps the evidence a weak break can build. The bet matters here too: the 12-bet grid,
-which bets only on rising miss rates, is faster still on these pure rate breaks (121 vs 140 days at the paper's size,
-923 vs 1,141 for small breaks): the price the 23-bet grid pays for not being blind to joint-only failures.
+\subsection{Realistic conditions: estimated models and no end date}\label{sec:real}
+
+\paragraph{Estimated models.} So far the bank knew its model's true parameters, as in DH's simulations. A real bank
+estimates them. Here it fits its GARCH-$t$ and DCC model once, on a pre-sample of 500 to 2,500 days, and then monitors
+with those estimates, while every detector keeps the thresholds calibrated for correct forecasts (Table~\ref{tab:estim}).
+Every calibrated detector, theirs included, then raises more false alarms than its nominal 10\%: about 12\% after 2,500
+days of estimation and 19--21\% after 500, because estimation error leaves each path's miss rate slightly off. The
+guaranteed threshold absorbs this and stays at 4--10\%. Detection of DH's break, and the gap to theirs, barely change.
 
 \begin{table}[t]\centering\small
-\caption{No end date: median delay (days) from a break at day 500 to the first alarm, every detector at
-$\mathrm{ARL}_0=10{,}000$ days (1,000 paths; breaks scale the market and joint miss rates; the last row keeps the rate
-and adds 25\% bursts). Bold: fastest of the frozen detectors; last column: the 12-bet rate grid, for reference.}
+\caption{The bank estimates its model on a pre-sample (2,000 paths): no-break false alarms (\%) at the thresholds
+calibrated for correct forecasts, and detection after DH's break at $t^*=850$ (\%).}
+\label{tab:estim}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+ & theirs & rate & separate & combined & combined, $\gamma=10^4$\\ \midrule
+\tabinput{tab_estim}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{No end date.} A supervisor never stops monitoring, so we also hold every detector to a mean time between
+false alarms of $\mathrm{ARL}_0=10{,}000$ days, calibrated on 2,000 no-break paths of up to 80,000 days. Their
+thresholds must be rescaled (by $s=1.031$); for ours $\gamma=10^4$ alone already guarantees it (on fresh paths it gives
+12,400--14,400 days). Breaks scale the miss rates by the amounts measured from the GARCH breaks
+(Table~\ref{tab:ned}). The smaller the break, the larger our edge: the rate mixture is 17\% faster at DH's break size and
+24--26\% faster for small and tiny breaks, because their 250-day window caps the evidence a weak break can build. The bet
+matters here too: a grid of 12 bets that only raise miss rates is faster still on these pure rate breaks (121 vs 140
+days at DH's size), the price the 23-bet grid pays for not being blind to joint-only failures. Rerunning these breaks
+through the full GARCH model gives the same picture.
+
+\begin{table}[t]\centering\small
+\caption{No end date: median delay (days) from a break at day 500, every detector at $\mathrm{ARL}_0=10{,}000$ days
+(1,000 paths). Breaks scale the market and joint miss rates; the last row keeps the rate and adds bursts. Bold: fastest
+of our detectors; last column: 12 rate bets, for reference.}
 \label{tab:ned}
 \begin{tabular}{lccccc}
 \toprule
-Break (market miss rate after) & theirs & rate & combined & self-exc. & rate, 12 bets\\ \midrule
+Break (market miss rate after) & theirs & rate & combined & self-exc. & 12 bets\\ \midrule
 \tabinput{tab_ned}
 \bottomrule
 \end{tabular}
 \end{table}
 
-% ---------------------------------------------------------------------------- 5. discussion (0.4 p)
+% ============================================================================ 6
 \section{Discussion and limitations}
-Using exactly the information their detector uses, and at the same false-alarm rate, betting detectors catch more breaks
-and catch them sooner; the gain comes from restarting the bet every day and from unlimited memory, not from pooling, and
-with several banks it survives with their own structure and threshold rule. E-detectors are not ``overly conservative''
-once calibrated like theirs, and uncalibrated they still carry a false-alarm guarantee for any horizon, which also proved
-the more robust choice when the bank's model is estimated. Which bet is best depends on how the model fails; the combined
-detector keeps most of each.
 
-\paragraph{Limitations.} Everything is simulation: real data have no break labels, and public bank data give only
-yearly VaR exception counts (10-K filings) or charts (Pillar 3 reports), never CoVaR. Our bets are one-sided, so a model
-that becomes too conservative is caught only by accident (the Gaussian model is the one failure where this matters).
-Correlation-only contagion is undetectable with one bank by any method, a limit of the information in the misses. The
-estimated-parameter study fits the model once; a bank that refits regularly would partly adapt after a break, which
-would reduce the value of long memory. Reverse CoVaR monitoring, which the paper also offers, is not covered.
+Using exactly the information DH's detector uses, and at the same false-alarm rate, betting detectors catch more breaks
+and catch them sooner. The gain comes from restarting the bet every day and from keeping all past evidence; DH's split
+into market and joint detectors is worth keeping, and with several banks the gain survives under their own threshold
+rule. E-detectors are not overly conservative once calibrated like theirs, and uncalibrated they still carry a
+false-alarm guarantee for any horizon, which proved the more robust choice when the bank's model is estimated. Which bet
+is best depends on how the model fails, and the combined detector keeps most of each.
 
-\begin{thebibliography}{99}\small\itemsep0pt
-\bibitem{dh} Dimitriadis, T.\ and Hoga, Y.\ (2026). Systemic risk surveillance. arXiv:2601.08598.
-\bibitem{dr} Dandapanthula, S.\ and Ramdas, A.\ (2025). Multiple testing in multi-stream sequential change
-detection. arXiv:2501.04130.
-\bibitem{fh} Fissler, T.\ and Hoga, Y.\ (2024). Backtesting systemic risk forecasts using multi-objective
-elicitability. \emph{J.\ Bus.\ Econ.\ Statist.}
-\bibitem{hd} Hoga, Y.\ and Demetrescu, M.\ (2023). Monitoring Value-at-Risk and Expected Shortfall forecasts.
-\emph{Management Science} 69, 2954--2971.
-\bibitem{lorden} Lorden, G.\ (1971). Procedures for reacting to a change in distribution. \emph{Ann.\ Math.\
-Statist.}\ 42, 1897--1908.
-\bibitem{mei} Mei, Y.\ (2010). Efficient scalable schemes for monitoring a large number of data streams.
-\emph{Biometrika} 97, 419--433.
-\bibitem{pollak} Pollak, M.\ (1985). Optimal detection of a change in distribution. \emph{Ann.\ Statist.}\ 13,
-206--227.
-\bibitem{roberts} Roberts, S.\ W.\ (1966). A comparison of some control chart procedures. \emph{Technometrics} 8,
-411--430.
-\bibitem{shin} Shin, J., Ramdas, A.\ and Rinaldo, A.\ (2024). E-detectors: a nonparametric framework for sequential
-change detection. \emph{New England Journal of Statistics in Data Science}.
-\bibitem{shiryaev} Shiryaev, A.\ N.\ (1963). On optimum methods in quickest detection problems. \emph{Theory Probab.\
-Appl.}\ 8, 22--46.
-\bibitem{ville} Ville, J.\ (1939). \emph{\'Etude critique de la notion de collectif}. Gauthier-Villars, Paris.
-\bibitem{www} Wang, Q., Wang, R.\ and Ziegel, J.\ (2025). E-backtesting. \emph{Management Science}.
-\bibitem{xs} Xie, Y.\ and Siegmund, D.\ (2013). Sequential multi-sensor change-point detection. \emph{Ann.\
-Statist.}\ 41, 670--692.
+\paragraph{Limitations.} All results are simulations, for the reasons in \S\ref{sec:design}. Our bets look only for too
+many misses, so a model that becomes too conservative is caught only by accident; the Gaussian model is the one failure
+where this matters. Correlation-only contagion cannot be detected with one bank by any method. The estimated-model study
+fits once; a bank that refits regularly would partly adapt after a break, which would reduce the value of long memory.
+We do not cover DH's reverse-CoVaR monitoring.
+
+\paragraph{Use of AI.} \todo{to be written}
+
+\paragraph{Contributions.} \todo{to be written}
+
+\begin{thebibliography}{99}\small
+\bibitem{ab} T.~Adrian and M.~K.~Brunnermeier. CoVaR. \emph{American Economic Review}, 106(7):1705--1741, 2016.
+\bibitem{dr} S.~Dandapanthula and A.~Ramdas. Multiple testing in multi-stream sequential change detection.
+arXiv:2501.04130, 2025.
+\bibitem{dh} T.~Dimitriadis and Y.~Hoga. Systemic risk surveillance. arXiv:2601.08598, 2026.
+\bibitem{fh} T.~Fissler and Y.~Hoga. Backtesting systemic risk forecasts using multi-objective elicitability.
+\emph{Journal of Business \& Economic Statistics}, 2024.
+\bibitem{hd} Y.~Hoga and M.~Demetrescu. Monitoring Value-at-Risk and Expected Shortfall forecasts. \emph{Management
+Science}, 69(5):2954--2971, 2023.
+\bibitem{lorden} G.~Lorden. Procedures for reacting to a change in distribution. \emph{Annals of Mathematical
+Statistics}, 42:1897--1908, 1971.
+\bibitem{mei} Y.~Mei. Efficient scalable schemes for monitoring a large number of data streams. \emph{Biometrika},
+97(2):419--433, 2010.
+\bibitem{pollak} M.~Pollak. Optimal detection of a change in distribution. \emph{Annals of Statistics}, 13:206--227,
+1985.
+\bibitem{roberts} S.~W.~Roberts. A comparison of some control chart procedures. \emph{Technometrics}, 8:411--430, 1966.
+\bibitem{shin} J.~Shin, A.~Ramdas and A.~Rinaldo. E-detectors: a nonparametric framework for sequential change
+detection. \emph{New England Journal of Statistics in Data Science}, 2024.
+\bibitem{shiryaev} A.~N.~Shiryaev. On optimum methods in quickest detection problems. \emph{Theory of Probability and
+its Applications}, 8:22--46, 1963.
+\bibitem{www} Q.~Wang, R.~Wang and J.~Ziegel. E-backtesting. \emph{Management Science}, 2025.
+\bibitem{xs} Y.~Xie and D.~Siegmund. Sequential multi-sensor change-point detection. \emph{Annals of Statistics},
+41(2):670--692, 2013.
 \end{thebibliography}
+
+\appendix
+\section{Scorecard of all failure types}\label{app:map}
+
+\begin{table}[h]\centering\small
+\caption{Share detected after a break at day 400 (\%), level 0.95, 2,000 paths. ``Best'' is the best single bet; its
+descriptive class is \emph{not detectable} ($\le15\%$), \emph{weak} (15--35\%), \emph{detectable} (35--75\%) or
+\emph{reliable} ($>75\%$).}
+\label{tab:map}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{p{0.32\linewidth}lcccl}
+\toprule
+Failure & Kind & Theirs & Rate+self & Separate & Best single bet\\ \midrule
+\tabinput{tab_map}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\todo{Appendix B: level 0.90. Appendix C: robustness tables (their variants, guaranteed thresholds, threshold error,
+new seed). Appendix D: replication details. Appendix E: code and reproduction.}
 
 \end{document}
