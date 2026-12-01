@@ -95,11 +95,12 @@ def regime_chain(m, n, dur_hi, rng):
     return st
 
 
-def sim_regime(k2_hi, k2_lo, dur, m, n, seed, regime_seed, E_=E):
+def sim_regime(k2_hi, k2_lo, dur, m, n, seed, regime_seed, E_=E, t_star=0):
     """K = 1 copy of dgp.simulate_and_filter (pre-break parameters throughout, t* = 0) with a market-wide variance
     multiplier kappa_t^2 in {k2_lo, k2_hi} after the break: the base GARCH runs on y / kappa, y = kappa sqrt(h) eps.
     Same draws as dgp.simulate_and_filter(m, DGPParams(K=1, n=n, t_break=0, beta_post=0.7), rng(seed));
-    the chain comes from rng(regime_seed)."""
+    the chain comes from rng(regime_seed). t_star > 0: no multiplier (kappa = 1) on days j <= t_star, regimes after
+    (the chain is stationary, so its post-break part is too); t_star = 0 is the original."""
     p = dgp.DGPParams(K=1, E=E_, n=n, t_break=0, beta_post=0.7)
     rng = np.random.default_rng(seed)
     d, T = 2, p.n_trans + p.E + p.n
@@ -109,6 +110,9 @@ def sim_regime(k2_hi, k2_lo, dur, m, n, seed, regime_seed, E_=E):
     A, B = p.dcc_pre
     chain = regime_chain(m, n, dur, np.random.default_rng(regime_seed))
     kap_all = np.where(chain, np.sqrt(k2_hi), np.sqrt(k2_lo))           # [m, n]
+    if t_star:
+        kap_all[:, :t_star] = 1.0
+        chain[:, :t_star] = False
 
     def norm(k):
         return rng.standard_normal((k, d))

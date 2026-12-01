@@ -222,6 +222,7 @@ SELF_GRID = tuple((d, l) for d in (0.7, 0.9, 0.97) for l in (0.99, 0.995))   # (
 SELF_SINGLES = tuple(f"self{i}" for i in range(len(SELF_GRID)))            # one plug-in each: sensitivity only
 
 LEARNED = ("rate", "plugin", "cluster", "combined", "selfmix", "allmix")
+BAND_LEARNED = ("rate23", "allmix23")          # 23-bet band grid instead of the 12 rate bets (exp 19)
 HP = dict(plugin=dict(lam=0.99, kappa=50.0), cluster=dict(h=1, lam=0.99, kappa=50.0),   # frozen: exp 12a --tune
           self=dict(kappa=50.0))                                                       # fixed, not tuned
 
@@ -251,6 +252,12 @@ def learned_path(name: str, Z, p, hp: dict | None = None) -> np.ndarray:
         qs, ss = list(mixture_q(p)), self_qs(Z, p, **hp["self"])
         return e_sr_mix(Z, qs + ss, p, w=[0.5 / len(qs)] * len(qs) + [0.5 / len(ss)] * len(ss),
                         return_path=True)["M"]
+    if name == "rate23":
+        return e_sr_mix(Z, list(band_grid_p(p)), p, return_path=True)["M"]
+    if name == "allmix23":
+        qs, ss = list(band_grid_p(p)), self_qs(Z, p, **hp["self"])
+        return e_sr_mix(Z, qs + ss, p, w=[0.5 / len(qs)] * len(qs) + [0.5 / len(ss)] * len(ss),
+                        return_path=True)["M"]
     if name in SELF_SINGLES:
         d, l = SELF_GRID[SELF_SINGLES.index(name)]
         return e_sr(Z, selfexcite_q(Z, p, d, l, **hp["self"]), p, return_path=True)["M"]
@@ -267,6 +274,12 @@ def band_grid(alpha: float, beta: float, r_v=R_V, r_c=R_C) -> tuple[np.ndarray, 
     """(Q [G, 3], labels [(r_v, r_c)]) over the grid without (1, 1); G = 23 for the default grid."""
     labels = [(v, c) for v in r_v for c in r_c if (v, c) != (1, 1)]
     return np.array([band_q(alpha, beta, v, c) for v, c in labels]), labels
+
+
+def band_grid_p(p) -> np.ndarray:
+    """band_grid (23 bets) for the null band law p: 1 - beta = p1 + p2, 1 - alpha = p2 / (p1 + p2)."""
+    p = np.asarray(p, float)
+    return band_grid(1 - p[2] / (p[1] + p[2]), 1 - (p[1] + p[2]))[0]
 
 
 def e_sr_mixture(Z, Q, p, return_components: bool = False):
@@ -287,4 +300,4 @@ def e_sr_mixture(Z, Q, p, return_components: bool = False):
 
 __all__ = ["categories", "e_values", "e_sr", "e_sr_mix", "alarms", "window_max", "mixture_q", "plugin_q",
            "duration_q", "selfexcite_q", "self_qs", "learned_path", "LEARNED", "HP", "SELF_GRID", "SELF_SINGLES",
-           "WINDOWS", "R_V", "R_C", "band_q", "band_grid", "e_sr_mixture"]
+           "WINDOWS", "R_V", "R_C", "band_q", "band_grid", "band_grid_p", "e_sr_mixture", "BAND_LEARNED"]
