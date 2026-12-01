@@ -40,6 +40,16 @@ from src import data, ecalibrate as ec, edetectors as ed, evaluation as ev, moni
 N, M_WIN, IOTA, LEVELS = 1000, 250, 0.1, (0.9, 0.95)
 E_DETS = ed.LEARNED + ed.BAND_LEARNED
 DETS = ("theirs",) + E_DETS
+# robustness (exp 19, second pass): their UC-only (a = 1) and Gini-only (a = 0) variants at our Algorithm 1 thresholds
+# (exp 14, B = 5000), and the main e-detectors at the guaranteed gamma = n / iota (Ville; no simulation)
+THEIRS_VARIANTS = {"theirs_uc": 1.0, "theirs_gini": 0.0}
+VILLE = ("rate23", "plugin", "selfmix", "allmix23", "all3")
+# "sep": two separate bettors, one on the sector VaR misses (Bernoulli, rate x 1.5 / 2 / 3) and one on the joint misses
+# (x 1.5 / 2 / 3 / 5), full memory, alarms from day 1, alarm when either crosses its threshold; thresholds from exp 20
+# (sep_full_d1: both halves at the same null rate, 10% in total). sep_ville: each half at 2n / iota (Bonferroni + Ville).
+SEP = ("sep", "sep_ville")
+EXTRA = tuple(THEIRS_VARIANTS) + tuple(f"{d}_ville" for d in VILLE) + SEP
+ALL = DETS + EXTRA
 OUT = paths.DERIVED / "exp19"
 SMOKE = dict(B=2000, M=300)
 
@@ -56,7 +66,11 @@ REGISTRY = [
               r"_s2026$"),
     ("slow", r"^exp18_slow_(?P<scen>ewma|static)(?P<s>[\d.]+)_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_E5001_s2026$"),
     ("reg2", r"^exp18_reg2_regime_k(?P<s>\d+)_d(?P<d>\d+)_u1_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_E5001_s\d+$"),
+    ("regraw", r"^exp18_regraw_regime_k(?P<s>\d+)_d100_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_E5001_s18000$"),
+    ("zclust", r"^exp18_zclust_pt(?P<s>[\d.]+)_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_s2026$"),
+    ("zrate", r"^exp18_zrate_(?P<scen>paper|medium|small|tiny)_K1_a(?P<lv>[\d.]+)_t(?P<t>\d+)_M2000_n1000_s2026$"),
 ]
+Z_RATE_LAM = dict(paper=2.22, medium=1.65, small=1.27, tiny=1.15)     # sector-miss multiplier (strength axis)
 
 
 def registry(families) -> pd.DataFrame:
@@ -67,8 +81,10 @@ def registry(families) -> pd.DataFrame:
                 continue
             g = m.groupdict()
             family = {"fc": lambda: g["scen"], "regime": lambda: f"regime_u{float(g['u']):g}", "garch": lambda: g["scen"],
-                      "slow": lambda: "slow", "reg2": lambda: f"regime_d{g['d']}_u1"}.get(fam, lambda: fam)()
-            t, s = int(g["t"]), float(g["s"])
+                      "slow": lambda: "slow", "reg2": lambda: f"regime_d{g['d']}_u1", "regraw": lambda: "regime_raw",
+                      "zclust": lambda: "z_cluster", "zrate": lambda: "z_rate"}.get(fam, lambda: fam)()
+            t = int(g["t"])
+            s = Z_RATE_LAM[g["scen"]] if fam == "zrate" else float(g["s"])
             no_break = (fam == "paper" and (t >= N or np.isclose(s, 0.7)))
             rows.append(dict(name=f.stem, family="no_break" if no_break else family, strength=s, t_star=t,
                              level=float(g["lv"])))
@@ -80,11 +96,44 @@ def e_path(det, Z, p, lv):
     return ed.learned_path(det, Z, p)
 
 
-def their_days(I_VaR, I_CoVaR, lv):
-    row = null_sims.cv_rows(data.load_crit_values(), 1, lv)[0]
-    j = [monitoring.monitor_covar(I_VaR[s:s + 500], I_CoVaR[s:s + 500], row, M_WIN).joint
+def their_days(I_VaR, I_CoVaR, lv, a=None):
+    """Their Joint detector: published thresholds (a = 0.5), or our Algorithm 1 thresholds for a in {1, 0} (exp 14)."""
+    if a is None:
+        row, a = null_sims.cv_rows(data.load_crit_values(), 1, lv)[0], 0.5
+    else:
+        cv = pd.read_csv(paths.DERIVED / "exp14_cv.csv")
+        row = cv[np.isclose(cv.a, a) & np.isclose(cv.alpha, lv)].iloc[0]
+    j = [monitoring.monitor_covar(I_VaR[s:s + 500], I_CoVaR[s:s + 500], row, M_WIN, a=a).joint
          for s in range(0, I_VaR.shape[0], 500)]
     return M_WIN - 1 + np.concatenate(j)
+
+
+def _bern_L(I, pi, lams):
+    I = np.asarray(I, bool)[..., None]
+    q = np.asarray(lams, float) * pi
+    return np.where(I, q / pi, (1 - q) / (1 - pi))
+
+
+def _sr_mean(L):
+    """Uniform average of full-memory SR paths, L [..., T, J] (the same operations as exp 20's sr_paths)."""
+    M = np.empty(L.shape)
+    m = np.zeros(L.shape[:-2] + L.shape[-1:])
+    with np.errstate(over="ignore", invalid="ignore"):
+        for t in range(L.shape[-2]):
+            m = (1.0 + m) * L[..., t, :]
+            M[..., t, :] = m
+    return M.mean(-1)
+
+
+def sep_days(I_VaR, I_CoVaR, lv):
+    """{sep, sep_ville}: alarm days of the two-bettor detector at exp 20's thresholds and at 2n / iota per half."""
+    cal = pd.read_csv(paths.DERIVED / "exp20" / f"gamma_B{ec.CAL_B}_s{ec.CAL_SEED}.csv")
+    r = cal[(cal.variant == "sep_full_d1") & np.isclose(cal.level, lv)].iloc[0]
+    Mv = _sr_mean(_bern_L(I_VaR, 1 - lv, ed.LAM_S))
+    Mj = _sr_mean(_bern_L(I_CoVaR, (1 - lv) ** 2, ed.LAM_J))
+    w = {"w": (1, N)}
+    first = lambda gv, gj: np.fmin(ed.alarms(Mv, gv, w)["w"], ed.alarms(Mj, gj, w)["w"])
+    return dict(sep=first(r.gamma_v, r.gamma_j), sep_ville=first(2 * N / IOTA, 2 * N / IOTA))
 
 
 def calibrate(B, seed=ec.CAL_SEED, force=False) -> pd.DataFrame:
@@ -128,7 +177,7 @@ def compute(job):
     if f.exists() and not force:
         with np.load(f) as z:
             days = {k: z[k] for k in z.files}
-    todo = [d for d in DETS if d not in days]
+    todo = [d for d in ALL if d not in days]
     if not todo:
         return name, 0.0
     t0 = time.time()
@@ -136,11 +185,20 @@ def compute(job):
     m = SMOKE["M"] if smoke else None
     I_VaR, I_CoVaR = a["I_VaR"][:m], a["I_CoVaR"][:m]
     Z, p = ed.categories(I_VaR, I_CoVaR[:, 0]), oracle.p_null(lv)
-    for d in todo:
-        if d == "theirs":
-            days[d] = their_days(I_VaR, I_CoVaR, lv)
-        else:
-            days[d] = ed.alarms(e_path(d, Z, p, lv), gamma_of(cal, d, lv), {"day1": (1, N)})["day1"]
+    win = {"day1": (1, N)}
+    for d in [d for d in todo if d.startswith("theirs")]:
+        days[d] = their_days(I_VaR, I_CoVaR, lv, THEIRS_VARIANTS.get(d))
+    if any(d in todo for d in SEP):
+        days.update(sep_days(I_VaR, I_CoVaR[:, 0], lv))
+    for d in E_DETS:                                  # one path per e-detector serves both thresholds
+        need_cal, need_ville = d in todo, f"{d}_ville" in todo
+        if not (need_cal or need_ville):
+            continue
+        path = e_path(d, Z, p, lv)
+        if need_cal:
+            days[d] = ed.alarms(path, gamma_of(cal, d, lv), win)["day1"]
+        if need_ville:
+            days[f"{d}_ville"] = ed.alarms(path, N / IOTA, win)["day1"]
     OUT.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(f, **days)
     return name, time.time() - t0
@@ -158,7 +216,7 @@ def summarise(reg, smoke) -> pd.DataFrame:
         days = load_days(r.name, smoke)
         M = len(days["theirs"])
         common = ev.common_delays({d: days[d] for d in DETS}, r.t_star) if r.family != "no_break" else {}
-        for d in DETS:
+        for d in ALL:
             s = ev.summarise(days[d], r.t_star, M)
             c = common.get(d, {})
             rows.append(dict(name=r.name, family=r.family, strength=r.strength, t_star=r.t_star, level=r.level,
@@ -225,6 +283,31 @@ def checks(reg, tab, cal, smoke) -> pd.DataFrame:
             x = float(g.loc[d, "any_alarm"])
             out.append(("B3", f"no-break false alarms (t* 1000): {d}", f"{x:.4f} vs {v:g}",
                         abs(x - v) <= _digits(v) + 1e-9))
+    ref14 = pd.read_csv(paths.DERIVED / "exp14_summary.csv")
+    ref14 = ref14[ref14.detector.isin(["theirs_a1", "theirs_a0"]) & (ref14.t_star != "none")]
+    if not smoke and len(ref14):
+        sh = tab[(tab.family == "sharper") & tab.detector.isin(list(THEIRS_VARIANTS))]
+        key = {"theirs_a1": "theirs_uc", "theirs_a0": "theirs_gini"}
+        diffs = []
+        for r in ref14.itertuples():
+            x = sh[(sh.detector == key[r.detector]) & np.isclose(sh.level, r.level) & np.isclose(sh.strength, r.alpha_post)
+                   & (sh.t_star == int(float(r.t_star)))]
+            if len(x):
+                diffs.append(abs(float(x.any_alarm.iloc[0]) - r.rejection))
+        out.append(("B5", f"their UC-only / Gini-only detection = exp 14 ({len(diffs)} cells)",
+                    f"max |diff| {max(diffs) if diffs else np.nan:.4f}", bool(diffs) and max(diffs) < 1e-9))
+    e20 = paths.DERIVED / "exp20"
+    n7, ok7 = 0, True
+    for r in reg.itertuples():
+        f20 = e20 / f"days_{r.name}.npz"
+        if f20.exists() and not smoke:
+            with np.load(f20) as z:
+                ok7 &= np.array_equal(z["sep_full_d1"], load_days(r.name, smoke)["sep"])
+            n7 += 1
+    out.append(("B7", f"separate bettors = exp 20 sep_full_d1 alarm days ({n7} path sets)", "exact", bool(n7) and ok7))
+    nbv = tab[(tab.family == "no_break") & tab.detector.str.endswith("_ville")]
+    out.append(("B6", f"guaranteed threshold: no-break false alarms <= 10% + 3 SE ({len(nbv)} rows)",
+                f"max {nbv.any_alarm.max():.4f}", bool((nbv.any_alarm < IOTA + 3 * np.sqrt(IOTA * (1 - IOTA) / nbv.M)).all())))
     nb = tab[(tab.family == "no_break") & tab.detector.isin(E_DETS)]
     se = np.sqrt(IOTA * (1 - IOTA) / nb.M)
     z = (nb.any_alarm - IOTA) / se

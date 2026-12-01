@@ -20,7 +20,7 @@ paper-break caches; F3 post-break rates match the exp 17 screen; R1 regime days 
 both post-break rates within 3 SE of nominal (the exp 15c recalibration carries over to fresh draws); R3 u < 1 raises
 both rates.
 
-Usage: python experiments/18_scenario_paths.py [--family fc|reg|garch|slow|reg2|spill|new|all] [--smoke]
+Usage: python experiments/18_scenario_paths.py [--family fc|reg|garch|slow|reg2|spill|z|regraw|new|all] [--smoke]
 """
 from __future__ import annotations
 
@@ -340,6 +340,94 @@ def make_spill(smoke, ck):
         e16b.make_paths(False)
 
 
+# Sahil's breaks simulated directly on Z_t (src/zbreaks; experiments 13_cluster_break.py and 14_no_end_date.py),
+# and the regime markets of exp 15c without the CoVaR recalibration ("raw": joint misses above nominal).
+Z_CLUSTER = (0.15, 0.25, 0.40)                       # miss probability in a turbulent spell (13_cluster_break.py)
+Z_RATES = dict(paper=(2.22, 4.07), medium=(1.65, 2.31), small=(1.27, 1.47), tiny=(1.15, 1.25))  # 14_no_end_date.py
+Z_TSTARS = T_STARS + (800,)                          # + Sahil's t* = 800
+
+
+def zclust_name(pt, lv, t, m, smoke):
+    return f"exp18_zclust_pt{pt:g}_K{K}_a{lv:g}_t{t}_M{m}_n{N}_s{SEED}{tag(smoke)}"
+
+
+def zrate_name(key, lv, t, m, smoke):
+    return f"exp18_zrate_{key}_K{K}_a{lv:g}_t{t}_M{m}_n{N}_s{SEED}{tag(smoke)}"
+
+
+def regraw_name(mkt, lv, t, m, smoke):
+    return f"exp18_regraw_{mkt}_K{K}_a{lv:g}_t{t}_M{m}_n{N}_E{E}_s{REG_SEED}{tag(smoke)}"
+
+
+def _save_Z(name, Z, meta):
+    Z = np.asarray(Z)
+    _save(name, (Z >= 1), (Z == 2), meta)
+
+
+def make_z(smoke, ck):
+    from src import zbreaks
+    m = SMOKE["M"] if smoke else 2000
+    ts = SMOKE["t_stars"] if smoke else Z_TSTARS
+    for lv in LEVELS:
+        for pt in Z_CLUSTER:
+            for t in ts:
+                Z = zbreaks.clustered_Z(m, N, t, pt, lv, SEED)
+                if t < N - 200:
+                    post = Z[:, t:]
+                    r, _, z = rate_z((post >= 1).astype(float), 1 - lv)
+                    ck.append(("Z1", f"clustered pi_turb {pt:g} level {lv:g} t* {t}: post-break miss rate nominal",
+                               f"{r:.4f} (z {z:+.1f})", abs(z) < 3))
+                _save_Z(zclust_name(pt, lv, t, m, smoke), Z,
+                        dict(family="zclust", pi_turb=pt, spell=zbreaks.SPELL, p_turb=zbreaks.P_TURB, level=lv, alpha=lv,
+                             beta=lv, t_star=t, M=m, n=N, K=K, seed=SEED,
+                             break_type="Z_t simulated directly: iid p up to t*, then a calm/turbulent chain with the "
+                                        "null stationary miss rate and joint share (zbreaks.clustered_Z)",
+                             regenerate="python experiments/18_scenario_paths.py --family z"))
+        if not np.isclose(lv, 0.95):
+            continue                                  # the multipliers were measured from the GARCH breaks at 0.95
+        for key, (ls, lj) in Z_RATES.items():
+            for t in ts:
+                Z = zbreaks.rate_Z(m, N, t, ls, lj, lv, SEED)
+                _save_Z(zrate_name(key, lv, t, m, smoke), Z,
+                        dict(family="zrate", size=key, lam_s=ls, lam_j=lj, level=lv, alpha=lv, beta=lv, t_star=t, M=m,
+                             n=N, K=K, seed=SEED,
+                             break_type="Z_t simulated directly: iid p up to t*, then iid with sector and joint miss "
+                                        "rates x (lam_s, lam_j) (zbreaks.rate_Z)",
+                             regenerate="python experiments/18_scenario_paths.py --family z"))
+    print("z: saved", flush=True)
+
+
+def make_regraw(smoke, ck):
+    """Exp 15c regime markets (same draws as family reg) with the VaR recalibrated but the CoVaR not (c_c = 1)."""
+    m = SMOKE["M"] if smoke else 2000
+    ts, mkts = (SMOKE["t_stars"], SMOKE["markets"]) if smoke else (T_STARS, REG_MARKETS)
+    c15 = pd.read_csv(paths.DERIVED / "exp15c_screen.csv")
+    for mkt in mkts:
+        row = c15[c15.market == mkt].iloc[0]
+        k2, dur, calm = float(row.k2), int(row.dur), float(row.calm)
+        seed = REG_SEED + 10 * REG_MARKETS.index(mkt)
+        for t in ts:
+            tr = ex.sim_regime(k2, calm, dur, m, N, seed, seed + 50_000, t_star=t)
+            for lv in LEVELS:
+                cv = float(c15[(c15.market == mkt) & (c15.level == lv)].c_v.iloc[0])
+                var0, covar0 = ex.base_forecasts(tr, lv)
+                pv, pj = bands(tr["Y"], var0, covar0)
+                Iv, Ij = bands(tr["Y"], cv * var0, covar0)
+                Iv[:, :t], Ij[:, :t] = pv[:, :t], pj[:, :t]
+                if t < N - 200:
+                    rv, _, zv = rate_z(Iv[:, t:], 1 - lv)
+                    rj = Ij[:, t:].mean()
+                    ck.append(("R5", f"{mkt} raw t* {t} level {lv:g}: VaR rate nominal, joint rate above (info)",
+                               f"{rv:.4f} (z {zv:+.1f}), joint x{rj / (1 - lv) ** 2:.2f}", abs(zv) < 3))
+                _save(regraw_name(mkt, lv, t, m, smoke), Iv, Ij,
+                      dict(family="regraw", market=mkt, k2=k2, dur=dur, calm=calm, c_v=cv, c_c=1.0, level=lv, alpha=lv,
+                           beta=lv, t_star=t, M=m, n=N, E=E, K=K, nu=NU, seed=seed, regime_seed=seed + 50_000,
+                           break_type="calm/turbulent regimes after t* (exp 15c market, same draws as exp18_reg_*); "
+                                      "the bank recalibrates its VaR only, so joint misses run above nominal",
+                           regenerate="python experiments/18_scenario_paths.py --family regraw"))
+            print(f"  {mkt} raw t* {t}", flush=True)
+
+
 NU = ex.NU
 
 
@@ -353,7 +441,8 @@ def report(ck, smoke):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--family", choices=["fc", "reg", "garch", "slow", "reg2", "spill", "new", "all"], default="all")
+    ap.add_argument("--family", choices=["fc", "reg", "garch", "slow", "reg2", "spill", "z", "regraw", "new", "all"],
+                    default="all")
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
     ck = []
@@ -362,8 +451,9 @@ def main():
         make_fc(a.smoke, ck)
     if a.family in ("reg", "all"):
         make_reg(a.smoke, ck)
-    for fam, fn in (("garch", make_garch), ("slow", make_slow), ("reg2", make_reg2), ("spill", make_spill)):
-        if a.family in (fam, "new", "all"):
+    for fam, fn in (("garch", make_garch), ("slow", make_slow), ("reg2", make_reg2), ("spill", make_spill),
+                    ("z", make_z), ("regraw", make_regraw)):
+        if a.family in (fam, "all") or (a.family == "new" and fam in ("garch", "slow", "reg2", "spill")):
             fn(a.smoke, ck)
     report(ck, a.smoke)
     print(f"total {time.time() - t0:.0f}s")

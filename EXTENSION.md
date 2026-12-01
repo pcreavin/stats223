@@ -594,3 +594,24 @@ experiment numbers 12b–15, so cite them by file name: `experiments/13_cluster_
 - **Checked on the full GARCH model** (`15_garch_no_end_date.py`; `EXTENSION3_RESULTS.md` § 4.5): GARCH breaks keep
   their size for 30,000 days, their misses are slightly *less* clustered than iid, and the iid calibration gives
   ARL₀ ≈ 10,000 on no-break GARCH paths (all within 1 SE).
+
+## 6. Benchmark, ablation and several banks (exp 18–22; detector set frozen 2026-12-01)
+
+- **Scenarios** (exp 18): every screened break has cached path sets; measured detection for every detector is in
+  `SCENARIOS.md` (Status). The screen's 8.7-nat "too difficult" cut-off was wrong for SR detectors (see the
+  correction there).
+- **Benchmark** (exp 19, `experiments/19_benchmark.py`, report tables `experiments/19b_scenario_map.py`): theirs (and
+  their UC-only / Gini-only variants) vs every e-detector on 642 path sets, at the calibrated γ̂ and the guaranteed
+  γ = n/ι; reproduces the Extension 2 / 3 tables exactly.
+- **Ablation** (exp 20): betting statistic, restarts, memory, start day and pooling, one at a time.
+- **Several banks** (exp 21): K = 5; per-bank max / average rules and their structure (one sector bettor + one joint
+  bettor per bank) with their Algorithm 1 threshold rule.
+- **Report figures** (exp 22): `docs/img/report/`.
+
+**Frozen detector set (2026-12-01).** Rate mixture = the 23-bet band grid (`rate23`, fixed in exp 13, never tuned);
+self-exciting (`selfmix`); rate + self-exciting (`allmix23`); separate bettors (sector ×1.5/2/3 and joint
+×1.5/2/3/5, alarm when either crosses; `19_benchmark.sep_days`); combined (`all3`): ⅓ rate23 + ⅓ separate bets + ⅓
+self-exciting, as one mixture. The combined detector's equal weights were fixed when it was defined and never
+tuned; its three ingredients were chosen after seeing which specialist wins where (exp 19). Tests run after the
+freeze, with these definitions unchanged: estimated parameters (exp 23), a new-seed check, and no end date.
+

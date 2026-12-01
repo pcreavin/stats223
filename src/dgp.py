@@ -10,7 +10,8 @@ replications, so the full (E + n)-day series is never stored. Conventions reprod
   * rho_post (optional, not in their code): the DGP's DCC target Qbar has off-diagonal rho_post (all pairs) for
     i > n_trans + E + t_break; the forecast filter keeps Qbar(rho);
   * spill_kappa (optional, not in their code): for i > n_trans + E + t_break, on days with sector shock
-    eps_X > var_unit(spill_level) (a sector VaR miss at that level) every bank's return is multiplied by spill_kappa;
+    eps_X > var_unit(spill_level) (a sector VaR miss at that level) every bank's return (only the banks in
+    spill_banks, if given) is multiplied by spill_kappa;
     the scaled return feeds the banks' GARCH and the forecast filter; the true DCC keeps the unscaled eps;
   * eps_i = sqrt(nu / chi2_nu) * Z_i, Z_i ~ N(0, (nu-2)/nu * R_i) (mvtnorm::rmvt, one chi2 per day);
   * the forecast filter re-runs GARCH/DCC with the PRE-break parameters from sigma.sq[1,] = rnorm^2,
@@ -47,6 +48,7 @@ class DGPParams:
     rho_post: float | None = None     # post-break off-diagonal of the DGP's Qbar (None: rho); the filter keeps rho
     spill_kappa: float | None = None  # post-break: banks' returns x kappa on sector-stress days (None: off)
     spill_level: float | None = None  # sector-stress day: eps_X > var_unit(spill_level, nu)
+    spill_banks: tuple | None = None  # banks (0-based) the spillover hits (None: every bank)
 
     def __post_init__(self):
         if self.spill_kappa is not None and self.spill_level is None:
@@ -128,7 +130,12 @@ def simulate_and_filter(M: int, p: DGPParams, rng: np.random.Generator, draw_dim
         eps = z * np.sqrt(nu / rng.chisquare(nu, M))[:, None]
         y = np.sqrt(s2) * eps
         if spill_q is not None and i > i_break:
-            y[eps[:, 0] > spill_q, 1:] *= p.spill_kappa
+            if p.spill_banks is None:
+                y[eps[:, 0] > spill_q, 1:] *= p.spill_kappa
+            else:
+                hit = eps[:, 0] > spill_q
+                for k in p.spill_banks:
+                    y[hit, 1 + k] *= p.spill_kappa
 
         s = i - p.n_trans                          # 1-based index of the returned series
         if s < 1:

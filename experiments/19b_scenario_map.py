@@ -29,16 +29,16 @@ b = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(b)
 
 OUT, LEVELS, IOTA = b.OUT, b.LEVELS, b.IOTA
-SHOW = ("theirs", "rate23", "plugin", "selfmix", "allmix23")      # figure and main tables (rate bets: 23-bet grid)
-TABLE = SHOW + ("rate", "allmix")                                  # + the 12-bet versions, for reference
+SHOW = ("theirs", "rate23", "plugin", "selfmix", "allmix23", "sep")   # figure and main tables (rate bets: 23-bet grid)
+TABLE = SHOW + ("all3", "rate", "allmix")                          # + the combined detector, the 12-bet versions
 LABEL = dict(theirs="theirs (Joint)", rate23="rate mixture", plugin="plug-in", cluster="cluster", combined="combined",
              selfmix="self-exciting", allmix23="rate + self-exc.", rate="rate (12 bets)",
-             allmix="rate (12) + self-exc.")
+             allmix="rate (12) + self-exc.", sep="separate bettors", all3="combined")
 STYLE = dict(theirs=dict(color="#6b6b6b", marker="o"), rate23=dict(color="#257de0", marker="s"),
              plugin=dict(color="#f47230", marker="^"), selfmix=dict(color="#00b894", marker="D"),
-             allmix23=dict(color="#f2a600", marker="X"))
+             allmix23=dict(color="#f2a600", marker="X"), sep=dict(color="#ee7fac", marker="v"))
 HEAD = "allmix23"                                                  # the robust detector in the summary columns
-T_STARS = (0, 400, 700, 850, 950)
+T_STARS = (0, 400, 700, 800, 850, 950)
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e6e6e3"
 
 # family: (panel title, x label, strength meaning "no break", reverse x so that stronger is to the right)
@@ -60,9 +60,12 @@ FAMILY = {
     "spells": ("Longer spells (exp 15)", "post-break α + β (α 0.15)", 0.8, False),
     "reactmem": ("Sharp and lasting shocks (exp 15)", "post-break α (α + β 0.98)", 0.1, False),
     "slow": ("Slow risk model (exp 15)", "bank's volatility model", -1.0, True),
+    "regime_raw": ("Regimes, CoVaR not recalibrated (exp 15c)", "turbulent variance ×", 1.0, False),
+    "z_cluster": ("Clustering only, simulated misses (Sahil)", "miss probability in a turbulent spell", 0.0, False),
+    "z_rate": ("Rate break, simulated misses (Sahil)", "sector-miss rate ×", 1.0, False),
 }
 PANELS = ("paper", "sharper", "spillover", "understated", "var_only", "link", "tails", "regime_u1", "regime_u0.85",
-          "regime_d50_u1", "spells", "slow")
+          "regime_d50_u1", "spells", "slow", "regime_raw", "z_cluster", "z_rate")
 
 
 def strength_label(fam, s):
@@ -162,12 +165,79 @@ def multi_t(tab, lv, det=HEAD):
             cells = []
             for t in cols:
                 a, o = sub.loc[s, (t, "theirs")], sub.loc[s, (t, det)]
+                if np.isnan(a) or np.isnan(o):
+                    cells.append("–")
+                    continue
                 cells.append(f"{100 * a:.0f} / **{100 * o:.0f}**" if o > a + 0.02 else
                              f"**{100 * a:.0f}** / {100 * o:.0f}" if a > o + 0.02 else f"{100 * a:.0f} / {100 * o:.0f}")
             lines.append(f"| {FAMILY[fam][0]} | {strength_label(fam, s)} | " + " | ".join(cells) + " |")
     head = (f"After-break detection (%), theirs / {LABEL[det]}, level {lv:g}, by break day t* (bold: ahead by more "
             f"than 2 points; every detector at 10% false alarms; 2,000 paths per cell).\n\n")
     return head + "\n".join(lines) + "\n"
+
+
+ROB = ("theirs", "theirs_uc", "theirs_gini", "rate23", "rate23_ville", "allmix23", "allmix23_ville", "selfmix",
+       "selfmix_ville", "sep", "sep_ville", "all3", "all3_ville")
+ROB_LABEL = dict(theirs="theirs (UC + Gini)", theirs_uc="theirs: UC only", theirs_gini="theirs: Gini only",
+                 rate23="rate, γ̂", rate23_ville="rate, γ = 10⁴", allmix23="rate + self-exc., γ̂",
+                 allmix23_ville="rate + self-exc., γ = 10⁴", selfmix="self-exc., γ̂", selfmix_ville="self-exc., γ = 10⁴",
+                 sep="separate, γ̂", sep_ville="separate, γ = 2·10⁴ each", all3="combined, γ̂",
+                 all3_ville="combined, γ = 10⁴")
+ROB_ROWS = [("paper", 0.85), ("understated", 0.85), ("understated", 0.8), ("var_only", 0.85), ("spillover", 1.5),
+            ("spillover", 1.75), ("link", 0.0), ("tails", np.inf), ("regime_u1", 10.0), ("regime_d50_u1", 5.0),
+            ("spells", 0.98), ("reactmem", 0.25), ("z_cluster", 0.25), ("z_rate", 1.27), ("sharper", 0.4)]
+
+
+def robustness(tab, lv, t):
+    """Their three variants vs our main detectors at the calibrated and the guaranteed threshold."""
+    g = tab[np.isclose(tab.level, lv) & tab.detector.isin(ROB)]
+    nb = g[(g.family == "no_break") & (g.t_star == 1000)].set_index("detector").any_alarm
+    lines = ["| scenario | strength | " + " | ".join(ROB_LABEL[d] for d in ROB) + " |", "|---|---|" + "---|" * len(ROB),
+             "| no break (false alarms) | | " + " | ".join(f"{100 * nb.get(d, np.nan):.1f}" for d in ROB) + " |"]
+    for fam, st in ROB_ROWS:
+        h = g[(g.family == fam) & np.isclose(g.strength, st) & (g.t_star == (0 if fam == "paper" and t != 400 else t))]
+        if not len(h):
+            continue
+        v = h.set_index("detector").after
+        best_t = max(v.get(d, -1) for d in ROB[:3])
+        cells = [(f"**{100 * v[d]:.1f}**" if d in ROB[:3] and np.isclose(v[d], best_t) else f"{100 * v[d]:.1f}")
+                 if d in v else "–" for d in ROB]
+        lines.append(f"| {FAMILY[fam][0]} | {strength_label(fam, st)} | " + " | ".join(cells) + " |")
+    head = (f"Robustness, level {lv:g}, break at t* = {t}: after-break detection (%) of their three variants (UC + "
+            f"Gini at the published thresholds; UC only and Gini only at our Algorithm 1 thresholds, exp 14) and of our "
+            f"main e-detectors at the calibrated γ̂ and at the guaranteed γ = n/ι = 10,000 (no simulation). Bold: their "
+            f"best variant. First row: no-break false-alarm rates (UC only cannot reach 10%: its statistic is discrete).\n\n")
+    return head + "\n".join(lines) + "\n"
+
+
+def wins_vs(tab, ours, refs):
+    """Per break path set: is `ours` significantly better / not different / worse than the best of `refs` there
+    (the best reference picked per path set, which favours the references)?"""
+    out = []
+    br = tab[~tab.family.isin(["no_break"])].drop_duplicates("name")
+    for r in br.itertuples():
+        days = b.load_days(r.name, False)
+        if ours not in days or not all(x in days for x in refs):
+            continue
+        aft = lambda d: np.isfinite(days[d]) & (days[d] > r.t_star)
+        best = max(refs, key=lambda d: aft(d).mean())
+        _, _, pv = ev.mcnemar(aft(best), aft(ours))
+        diff = aft(ours).mean() - aft(best).mean()
+        out.append("better" if pv < 0.05 and diff > 0 else "worse" if pv < 0.05 else "no difference")
+    return pd.Series(out).value_counts().reindex(["better", "no difference", "worse"], fill_value=0)
+
+
+def shortfall(tab, cands=("all3", "allmix23", "rate23", "sep", "selfmix"), specialists=("rate23", "sep", "selfmix")):
+    """Per break path set: points of after-break detection below the best specialist there; summary per candidate."""
+    g = tab[~tab.family.isin(["no_break"]) & tab.detector.isin(set(cands) | set(specialists))]
+    piv = g.pivot_table(index="name", columns="detector", values="after")
+    best = piv[list(specialists)].max(1)
+    rows = []
+    for c in cands:
+        d = 100 * (best - piv[c])
+        rows.append(dict(detector=LABEL.get(c, c), median=d.median(), q90=d.quantile(0.9), worst=d.max(),
+                         within_5=(d <= 5).mean() * 100))
+    return pd.DataFrame(rows)
 
 
 def wins(tab):
@@ -203,7 +273,7 @@ def _style_ax(ax):
 
 def dose_figure(tab, lv, f):
     nb = tab[np.isclose(tab.level, lv) & (tab.family == "no_break") & (tab.t_star == 1000)].set_index("detector")
-    fig, axes = plt.subplots(4, 3, figsize=(11.5, 13), sharey=True)
+    fig, axes = plt.subplots(5, 3, figsize=(11.5, 16), sharey=True)
     for ax, fam in zip(axes.flat, PANELS):
         title, xl, none, rev = FAMILY[fam]
         t = 0 if fam == "paper" else 400
@@ -224,7 +294,7 @@ def dose_figure(tab, lv, f):
     for ax in axes[:, 0]:
         ax.set_ylabel("detected after the break", fontsize=8.5, color=INK2)
     h, l = axes.flat[0].get_legend_handles_labels()
-    fig.legend(h, l, loc="lower center", ncol=5, frameon=False, fontsize=9)
+    fig.legend(h, l, loc="lower center", ncol=6, frameon=False, fontsize=9)
     fig.suptitle(f"Detection after the break vs break strength (level {lv:g}; every detector at 10% false alarms; "
                  f"'none' = no-break false-alarm rate)", fontsize=10, color=INK)
     fig.tight_layout(rect=(0, 0.03, 1, 0.97))
@@ -247,6 +317,32 @@ def main():
           f"below theirs (McNemar p < 0.05), over {w.name.nunique()} break path sets (all families, t*, levels).\n\n"
           "| detector | better | no difference | worse |\n|---|---|---|---|\n"
           + "\n".join(f"| {LABEL[d]} | {r['better']} | {r['no difference']} | {r['worse']} |" for d, r in cnt.iterrows()))
+    rob = []
+    for ours, refs, what in (("allmix23", ("theirs",), "rate + self-exc. (γ̂) vs theirs"),
+                             ("allmix23", ("theirs", "theirs_uc", "theirs_gini"), "rate + self-exc. (γ̂) vs their best variant"),
+                             ("rate23", ("theirs", "theirs_uc", "theirs_gini"), "rate (γ̂) vs their best variant"),
+                             ("sep", ("theirs",), "separate bettors (γ̂) vs theirs"),
+                             ("sep", ("theirs", "theirs_uc", "theirs_gini"), "separate bettors (γ̂) vs their best variant"),
+                             ("sep_ville", ("theirs",), "separate bettors (guaranteed) vs theirs"),
+                             ("all3", ("theirs",), "combined (γ̂) vs theirs"),
+                             ("all3", ("theirs", "theirs_uc", "theirs_gini"), "combined (γ̂) vs their best variant"),
+                             ("all3_ville", ("theirs",), "combined (γ = 10⁴) vs theirs"),
+                             ("allmix23_ville", ("theirs",), "rate + self-exc. (γ = 10⁴) vs theirs"),
+                             ("rate23_ville", ("theirs",), "rate (γ = 10⁴) vs theirs"),
+                             ("allmix23_ville", ("theirs", "theirs_uc", "theirs_gini"),
+                              "rate + self-exc. (γ = 10⁴) vs their best variant")):
+        c = wins_vs(tab, ours, refs)
+        rob.append(f"| {what} | {c['better']} | {c['no difference']} | {c['worse']} |")
+    md += ("\n\nRobustness: the same count against their best variant per path set (chosen after the fact, which "
+           "favours them) and with our guaranteed threshold.\n\n| comparison | better | no difference | worse |\n"
+           "|---|---|---|---|\n" + "\n".join(rob))
+    for lv in LEVELS:
+        (OUT / f"robustness_a{lv:g}_t400.md").write_text(robustness(tab, lv, 400))
+    sf = shortfall(tab)
+    md += ("\n\nShortfall below the best specialist (rate, separate or self-exciting) on each break path set, points of "
+           "after-break detection:\n\n| detector | median | 90th percentile | worst | within 5 points (% of sets) |\n"
+           "|---|---|---|---|---|\n" + "\n".join(f"| {r.detector} | {r.median:.1f} | {r.q90:.1f} | {r.worst:.1f} | "
+                                                  f"{r.within_5:.0f}% |" for r in sf.itertuples()))
     (OUT / "wins.md").write_text(md + "\n")
     print((OUT / "scenario_map_a0.95_t400.md").read_text())
     print(md)

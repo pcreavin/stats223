@@ -1,6 +1,6 @@
 # Break scenarios for detector evaluation
 
-A catalogue of the ways we break the forecasting model, so that any detector (theirs, or a UC-, IID- or combined e-detector) can be evaluated on the same cached, replicable paths. Every screened setup is listed, including the ones that turn out **too difficult**: that is a result in itself.
+A catalogue of the ways we break the forecasting model, so that any detector (theirs, or a UC-, IID- or combined e-detector) can be evaluated on the same cached, replicable paths. Every screened setup is listed and now has cached path sets and measured detection rates (Status, below), including the ones that remain **not detectable**: that is a result in itself.
 
 **Setup common to all scenarios.** K = 1 (sector X plus one bank), DCC-GARCH-t (ν = 5), before the break (ω, α, β) = (0.1, 0.1, 0.7) and DCC (0.1, 0.7). The forecaster issues VaR and CoVaR from a filter with the true pre-break parameters (no estimation step). Days are numbered 1–1000 and the break hits days j > t\*. Bands: Z_t = 0 (no miss), 1 (sector VaR miss only), 2 (joint miss).
 
@@ -13,52 +13,117 @@ A catalogue of the ways we break the forecasting model, so that any detector (th
 - **Misses-only:** the best of several simple bettors that see only the bands, conditioning on the last 1–3 bands, the days since the last miss, or the misses in the last 20 or 60 days. It is a rough guide to what a realistic clustering detector could reach; the truly optimal misses-only bettor lies between this and the oracle.
 - **UC part:** the evidence from the band frequencies alone. It should be about 0 for IID scenarios.
 
-**Verdict** (a screening heuristic):
+**Verdict** (the screening heuristic used when the scenarios were built; **superseded**, see below):
 - **too difficult:** oracle < 8.7
 - **hard:** misses-only < 8.7 ≤ oracle
 - **feasible:** misses-only ≥ 8.7
 - **comfortable:** misses-only ≥ 20
 
-## Status
-| scenario | type | story | path sets | verdict |
-|---|---|---|---|---|
-| Persistence (paper, Section 3.4) | mostly UC | entering a crisis: more risk, for longer | `power_sims` (exp 04 / 11–13), t\* ∈ {0, 400, 700, 800, 900, 1000}, β_post 0.70–0.85 | easy (oracle ≈ 34 nats, ~all from the miss rate) |
-| Sharper reaction (exp 14) | IID, 1–3 day bursts | headline-driven markets | `exp14_clustering_break.py`: α_post 0.15–0.40, t\* ∈ {0, 400, 700, 850, 950}, both levels | **too difficult** |
-| Clustering screen (exp 15, below) | IID | see table | screen only (long paths, not cached) | 2 setups feasible, none comfortable |
-| Calm/turbulent regimes, both rates nominal (exp 15b, below) | IID | risk-on/off, COVID, tariffs | screen only; path sets pending | ×10+ variance feasible; none comfortable |
-| Calm/turbulent regimes, one market (exp 15c, below) | IID | as above; the bank (not the market) recalibrates per level | screen only | see exp 15c |
-| Regimes + rate shortfall (exp 15c, below) | IID + UC | turbulent markets and a bank whose recalibration falls short | screen only | see exp 15c |
-| Correlation contagion (exp 16) | UC, joint band only | correlations rise in a crisis | cached on `exp16-contagion` (ρ_post 0.9, t\* ∈ {0, 400, 700, 850, 950}, both levels) | **too difficult** (proven ceiling) |
-| Spillover (exp 16b) | UC, joint band only | the bank loses far more on sector-stress days (fire sales, funding runs) | cached on `exp16-contagion`: κ ∈ {1.5, 1.75, 2.5}, t\* ∈ {0, 400, 700, 850, 950}, both levels (diagnostics under review) | feasible from κ 1.5 (0.90) / 1.75 (0.95); comfortable from κ 2 (0.90) / 2.5 (0.95) |
-| Understated risk, VaR and CoVaR × u (exp 17) | UC, both bands | the bank's model understates risk (short estimation window, optimistic calibration) | screen only (`exp17-forecaster-breaks`) | feasible at u ≤ 0.8, comfortable at u = 0.7 (both levels) |
-| Understated VaR only, × u (exp 17) | UC, mainly sector | the sector VaR model understates risk; the CoVaR model is right | screen only | same as above, within 0.7 nats |
-| Ignores the systemic link, ρ̂ shrunk to 0 (exp 17) | UC, joint only | the bank models its own risk, not how it moves with the system | screen only | feasible at 0.90 (ρ̂ = 0 only), too difficult at 0.95 |
-| Thin tails, bank assumes t₇ / t₁₀ / Gaussian (exp 17) | UC, mixed directions | Gaussian / RiskMetrics models in a fat-tailed market | screen only | **too difficult** (≤ 3.6 nats) |
+> **Correction (exp 19, 2026-12-01): the 8.7-nat cut-off was far too strict, and many scenarios marked "too
+> difficult" are detectable.** The cut-off asks a *single* bettor started at the break to grow its wealth from 1 to
+> γ. The SR detectors (theirs is calibrated the same way) sum one bettor per start day, so under no break their
+> log-wealth already sits near log t ≈ 6.9, and crossing log γ ≈ 8.7 takes only about 2 extra nats. Example:
+> understated risk × 0.9 has 2.2 nats per 1,000 days ("too difficult") and is caught on 41% of paths after a break
+> at day 400. The evidence columns themselves are correct and still rank the scenarios; only the cut-offs were
+> wrong. **Every scenario now has cached path sets (exp 18) and measured detection rates for every detector (exp
+> 19), which replace the verdicts.** The screen sections below are kept as the record of how each scenario was
+> built and tuned.
+
+## Status (measured, exp 19)
+Detection after the break (%) at level 0.95, break at t\* = 400 (600 post-break days), every detector at a 10%
+false-alarm rate, 2,000 paths. Columns: their Joint detector / rate + self-exciting (23-bet rate grid, the robust
+e-detector) / the best e-detector. **Measured** class (best of all detectors): *not detectable* ≤ 15% (within about
+5 points of the false-alarm rate), *weak* 15–35%, *detectable* 35–75%, *reliable* > 75%. All break days (0, 400,
+700, 850, 950), both levels and every detector: `data/derived/exp19/scenario_map_a{0.9,0.95}_t{400,850}.md` and
+`by_tstar_{allmix23,rate23,selfmix}_a{0.9,0.95}.md` (regenerate: `experiments/19_benchmark.py --families all`, then
+`experiments/19b_scenario_map.py`).
+
+| scenario | type | strength | screen (superseded) | theirs | rate + self-exc. | best e-detector | measured |
+|---|---|---|---|---|---|---|---|
+| no break | – | – | – | 10.4 | 8.8 | – | – |
+| Persistence (paper, Section 3.4) | mostly UC | β_post 0.85 | easy | 96.5 | 98.2 | 98.5 plug-in | reliable (t\* 850: 35 vs 55) |
+| Sharper reactions (exp 14) | IID, 1–3 day bursts | α_post 0.4 | too difficult | 15.0 | 20.8 | 24.2 self-exc. | weak |
+| | | α_post 0.15–0.3 | – | 8–13 | 9–17 | 10–19 | not detectable / weak |
+| Longer spells (exp 15) | IID | α + β 0.98 | too difficult | 40.0 | 51.4 | 52.8 self-exc. | **detectable** |
+| | | α + β 0.95 | too difficult | 24.3 | 32.0 | 32.0 | weak |
+| Sharp and lasting shocks (exp 15) | IID | α 0.25, α + β 0.98 | hard | 40.8 | 51.5 | 53.1 self-exc. | **detectable** |
+| | | α 0.35, α + β 0.98 | hard | 39.7 | 49.5 | 52.3 self-exc. | **detectable** |
+| Slow risk model (exp 15) | IID | static VaR | too difficult | 20.6 | 25.0 | 26.9 self-exc. | weak |
+| | | EWMA 0.99 / 0.97 | too difficult | 11.5 / 6.9 | 14.3 / 7.3 | 16.8 / 9.6 | not detectable |
+| Regimes, both rates nominal, 100-day spells (exp 15c) | IID | ×5 / ×10 / ×20 | hard / feasible / feasible | 43 / 58 / 66 | 63 / 82 / 90 | 63 / 84 / 92 self-exc. | detectable / reliable / reliable |
+| Regimes, 50-day spells (exp 15b) | IID | ×3 / ×5 / ×10 / ×15 / ×20 | hard / hard / feasible / feasible / feasible | 26 / 38 / 56 / 61 / 66 | 37 / 54 / 77 / 85 / 88 | 37 / 56 / 80 / 86 / 91 | detectable from ×3, reliable from ×10 |
+| Regimes, 20-day spells (exp 15) | IID | ×5 | hard | 28.4 | 38.6 | 40.3 self-exc. | **detectable** |
+| Regimes + rate shortfall (exp 15c) | IID + UC | ×5, u 0.85 | feasible | 56.0 | 61.9 | 61.9 | detectable |
+| | | ×10, u 0.95 / 0.9 / 0.85 | feasible | 56 / 56 / 59 | 76 / 71 / 69 | 78 / 73 / 70 self-exc. | reliable / detectable / detectable |
+| Regimes, CoVaR not recalibrated, 100-day spells (exp 15c, "raw") | IID + joint UC | ×5 / ×10 / ×20 (joint ×1.6 / 2.1 / 2.6 nominal) | – | 45 / 62 / 69 | 65 / 84 / 92 | 65 / 85 / 92 self-exc. | detectable / reliable / reliable |
+| Clustering only, misses simulated directly (Sahil, `zbreaks.clustered_Z`) | IID | turbulent-spell miss rate 15% / 25% / 40% | – | 21 / 48 / 84 | 31 / 72 / 98 | 32 / 76 / 98 self-exc. | weak / reliable / reliable |
+| Rate break, misses simulated directly (Sahil, `zbreaks.rate_Z`) | UC | sector ×1.15 / 1.27 / 1.65 / 2.22 | – | 14 / 25 / 72 / 97 | 17 / 32 / 84 / 98 | 22 / 38 / 86 / 99 plug-in, rate | weak / detectable / reliable / reliable |
+| Correlation contagion (exp 16) | UC, joint band only | ρ_post 0.9 | too difficult | 11.2 | 9.7 | 11.7 | not detectable (proven ceiling holds) |
+| Spillover (exp 16b) | UC, joint band only | κ 1.25 / 1.5 | too difficult | 23 / 51 | 16 / 40 | 21 / 48 rate | weak / **detectable** |
+| | | κ 1.75 / 2 / 2.5 | feasible / feasible / comfortable | 74 / 88 / 95 | 67 / 86 / 97 | 75 / 90 / 97 rate | reliable from κ 1.75 |
+| Understated risk, VaR and CoVaR × u (exp 17) | UC, both bands | u 0.95 / 0.9 / 0.85 | too difficult | 14 / 28 / 52 | 16 / 35 / 63 | 21 / 41 / 68 | weak / **detectable** / **detectable** |
+| | | u 0.8 / 0.75 / 0.7 | feasible / feasible / comfortable | 77 / 91 / 96 | 86 / 96 / 98 | 89 / 97 / 98 | reliable |
+| Understated VaR only × u (exp 17) | UC, mainly sector | u 0.95 / 0.9 / 0.85 | too difficult | 12 / 24 / 47 | 15 / 31 / 59 | 20 / 40 / 69 plug-in | weak / **detectable** / **detectable** |
+| | | u 0.8 / 0.75 / 0.7 | feasible / feasible / comfortable | 73 / 90 / 96 | 83 / 95 / 98 | 89 / 97 / 98 | reliable |
+| Ignores the systemic link (exp 17) | UC, joint only | ρ̂ 0.4 / 0.25 | too difficult | 10 / 15 | 8 / 11 | 10 / 14 | not detectable |
+| | | ρ̂ 0 | too difficult | 45.9 | 34.3 | 42.2 rate | **detectable** (theirs best) |
+| Thin tails, bank assumes t_ν / Gaussian (exp 17) | UC, mixed directions | t7 / t10 | too difficult | 10 / 13 | 9 / 11 | 9 / 12 | not detectable |
+| | | Gaussian | too difficult | 28.3 | 23.3 | 26.2 rate | weak (theirs best: two-sided) |
+
+![Exp 19: detection after the break vs break strength, level 0.95](docs/img/exp19_dose.png)
+
+**Takeaways (measured):**
+- **Most rate failures are detectable well below the old "feasible" line.** Understating risk by 10–15% (sector
+  misses 1.3–1.5× nominal) is caught on 41–68% of paths after a break at day 400; by 20% it is reliable. Bank
+  losses 1.5× worse on stress days (spillover κ 1.5) is caught on about half the paths.
+- **Timing failures at a nominal miss rate are detectable when clustering persists for weeks**: longer GARCH
+  spells (α + β 0.98), sharp-and-lasting shocks, and every calm/turbulent regime setup from ×3 variance with 50-day
+  spells. Short 1–3 day bursts (sharper reactions), smoothed (EWMA) risk models and the static VaR stay at or near
+  the false-alarm floor. The self-exciting bet is the best detector on every timing scenario.
+- **Still not detectable:** correlation-only contagion (the K = 1 ceiling of exp 16 holds), partial shrinkage of the
+  systemic link (ρ̂ 0.25–0.4), thin-tailed t7 / t10 models, EWMA models.
+- **Where their detector still wins:** joint-only breaks where the bank ignores the link entirely (46 vs 42) and the
+  Gaussian model (28 vs 26), whose sector misses fall below nominal and are flagged only by their two-sided UC
+  part. The 12-bet rate grid lost every joint-only break (spillover κ 1.75: 47 vs 74) because all 12 bets raise
+  the sector rate; the 23-bet band grid fixes this (75 vs 74).
+- **Over all 638 break path sets** (all families, break days and both levels), rate + self-exciting is
+  significantly better than theirs in 482, no different in 111 and worse in 45; the rate mixture alone is worse
+  in only 32 (McNemar, p < 0.05; `data/derived/exp19/wins.md`).
+- **Sahil's directly simulated breaks reproduce his published tables exactly** in the benchmark (e.g. 25% bursts at
+  t\* = 400: theirs 48.1, self-exciting 75.9; `EXTENSION3_RESULTS.md` § 2).
 
 ## Summary for slides
-| break | real-world story | failure type | verdict |
+| break | real-world story | failure type | measured (best detector, t\* = 400, level 0.95) |
 |---|---|---|---|
-| Volatility persistence (paper's break) | entering a crisis: more risk, lasting longer | mostly rate | easy |
-| Sharper reactions | headline-driven markets: short, sharp shocks | timing | too difficult (clusters last 1–3 days) |
-| Longer memory | stress lingers for weeks | timing | too difficult (clusters too faint) |
-| Sharp and lasting shocks | both together | timing | hard |
-| Slow risk model | the bank switches to a smoothed or static VaR | timing | too difficult (market too calm for it to matter) |
-| Calm/turbulent regimes | risk-on/off, COVID, tariff shocks | timing | feasible, only for big swings (turbulent volatility about 4× calm) |
-| Correlation contagion | bank and sector move together in a crisis | rate (joint crashes) | too difficult: correlation alone cannot raise joint crashes enough |
-| Spillover | the bank loses far more on sector-stress days | rate (joint crashes) | easy once strong (feasible from about 1.75× losses on stress days) |
-| Understated risk | the bank's model understates risk across the board | rate | feasible at 20% too low, comfortable at 30% too low |
-| Ignores the systemic link | the bank models its own risk, not how it moves with the system | rate (joint crashes) | too difficult, unless it assumes no link at all (then feasible at 0.90 only) |
-| Gaussian (thin-tailed) model | normal-distribution models in a fat-tailed market | mixed: own misses too few, joint crashes too many | too difficult (the two bands fail in opposite directions) |
-| Regimes + understatement | turbulent markets and a bank whose recalibration falls short | rate + timing | feasible together although neither part is alone (×5 regimes, 15% too low) |
+| Volatility persistence (paper's break) | entering a crisis: more risk, lasting longer | mostly rate | reliable |
+| Sharper reactions | headline-driven markets: short, sharp shocks | timing | weak at most (≤ 24%) |
+| Longer memory | stress lingers for weeks | timing | detectable at α + β 0.98 (53%) |
+| Sharp and lasting shocks | both together | timing | detectable (53%) |
+| Slow risk model | the bank switches to a smoothed or static VaR | timing | weak (static, 27%) or not detectable (EWMA) |
+| Calm/turbulent regimes | risk-on/off, COVID, tariff shocks | timing | detectable from ×3 variance, reliable from ×10 |
+| Correlation contagion | bank and sector move together in a crisis | rate (joint crashes) | not detectable (proven ceiling) |
+| Spillover | the bank loses far more on sector-stress days | rate (joint crashes) | detectable from 1.5× losses, reliable from 1.75× |
+| Understated risk | the bank's model understates risk across the board | rate | detectable from 10% too low, reliable from 20% |
+| Ignores the systemic link | the bank models its own risk, not how it moves with the system | rate (joint crashes) | detectable only if it assumes no link at all |
+| Gaussian (thin-tailed) model | normal-distribution models in a fat-tailed market | mixed: own misses too few, joint crashes too many | weak (28%, their two-sided test) |
+| Regimes + understatement | turbulent markets and a bank whose recalibration falls short | rate + timing | detectable (×5 regimes, 15% too low: 62%) |
 
-Takeaways:
-- Rate failures become detectable once moderate (misses about 1.5× nominal, or bank losses on stress days about 1.75× bigger). Timing failures are mostly too difficult when the miss rate is held at nominal.
-- Clustering is only detectable when it is extreme and long-lasting (distinct calm and crisis regimes).
-- A bank that recalibrates to pass a miss-count backtest can hide most dynamic failures.
-- Systemic risk is detectable only when the bank's own losses get worse under sector stress, not when correlation rises alone, or when the bank underestimates the link only partly.
-- A Gaussian risk model can slip through: its own VaR looks conservative while joint crashes are underestimated.
+## Path sets (exp 18)
+`experiments/18_scenario_paths.py` caches every scenario above as band path sets (K = 1, M = 2,000, n = 1,000, both
+levels, t\* ∈ {0, 400, 700, 850, 950}), in the same format as the paper-break caches. Families: forecaster breaks
+(exp 17, full strength grid, `exp18_fc_*`), regimes with a rate shortfall (exp 15c markets, u ∈ {1, 0.95, 0.9,
+0.85}, `exp18_reg_*`), GARCH timing breaks (exp 15, tuned ω, `exp18_garch_*`), the slow forecaster (exp 15,
+`exp18_slow_*`), more regime markets (exp 15 / 15b calm multipliers, both rates recalibrated to nominal on fresh
+tuning paths, `exp18_reg2_*`), spillover κ 1.25 / 2 through exp 16b's own stage, Sahil's directly simulated clustering-only and rate breaks
+(`exp18_zclust_*`, `exp18_zrate_*`, also at t\* = 800 to match his tables) and the exp 15c regime markets without the
+CoVaR recalibration (`exp18_regraw_*`, same draws as `exp18_reg_*`). The forecaster, GARCH and slow
+families use the paper-break draws, so days ≤ t\* equal the paper-break paths exactly (checks F2, G1). Checks:
+0 FAIL (148 PASS in the first run, 300 in the extended run, 36 for the last two families; `data/derived/exp18_checks*.csv`). Regenerate: `.venv/bin/python experiments/18_scenario_paths.py`
+(about 25 min).
 
 ## Exp 15: clustering screen (rate held at nominal)
+*Screen results: the verdicts in this section use the superseded 8.7-nat cut-off; measured detection is in the Status table above.*
+
 `experiments/15_clustering_screen.py` (`data/derived/exp15_screen.csv`, `figures/exp15_screen.png`, `figures/exp15_gallery.png`). Long paths: 400 × 5,000 days, first 100 dropped; oracle on 200 × 1,000 days. Columns:
 - **joint ×nom:** the joint miss rate ÷ nominal. It is not targeted, except for the slow forecaster.
 - **lag k:** P(miss | miss k days ago) ÷ P(miss).
@@ -192,6 +257,8 @@ Checks: 154 PASS, 0 FAIL. They cover:
 - the miss rate rises as u falls
 
 ## Exp 16: contagion and spillover
+*Screen results: the verdicts in this section use the superseded 8.7-nat cut-off; measured detection is in the Status table above.*
+
 *Run in the `exp16-contagion` worktree (code: `experiments/16_contagion_break.py`, `16b_spillover_break.py`).*
 
 All scenarios: K = 1 (sector X + one bank), DCC-GARCH-t (ν = 5), forecasts = filter with the true pre-break parameters (no estimation). Draws as `power_sims` (draw_dim 11, chunk 500, seed 2026), so pre-break days equal the paper-break and Milestone B null paths bit for bit. Evidence = nats per 1000 post-break days (break at day 0). An alarm needs about log γ ≈ 8.7.
@@ -248,6 +315,8 @@ Realised joint rate on the cached ρ_post 0.9 paths, t* = 0: 1.37× at both leve
 - **Regenerate:** screen `.venv/bin/python experiments/16b_spillover_break.py` (about 9 min); paths and diagnostics `--stage m2a`.
 
 ## Exp 17: forecaster (model-side) breaks, market unchanged
+*Screen results: the verdicts in this section use the superseded 8.7-nat cut-off; measured detection is in the Status table above.*
+
 *Run in the `exp17-forecaster-breaks` worktree (code: `experiments/17_forecaster_breaks.py`).*
 `experiments/17_forecaster_breaks.py` (`data/derived/exp17_screen.csv`, `exp17_checks.csv`, `figures/exp17_screen.png`,
 `figures/exp17_gallery.png`).

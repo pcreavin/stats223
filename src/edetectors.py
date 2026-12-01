@@ -222,7 +222,12 @@ SELF_GRID = tuple((d, l) for d in (0.7, 0.9, 0.97) for l in (0.99, 0.995))   # (
 SELF_SINGLES = tuple(f"self{i}" for i in range(len(SELF_GRID)))            # one plug-in each: sensitivity only
 
 LEARNED = ("rate", "plugin", "cluster", "combined", "selfmix", "allmix")
-BAND_LEARNED = ("rate23", "allmix23")          # 23-bet band grid instead of the 12 rate bets (exp 19)
+BAND_LEARNED = ("rate23", "allmix23", "all3")  # 23-bet band grid instead of the 12 rate bets (exp 19); all3: 1/3
+                                               # pooled rate23 + 1/3 separate bets + 1/3 self-exciting
+# FROZEN 2026-12-01: the detector set rate23, selfmix, allmix23, the separate bettors (19_benchmark.sep_days) and all3
+# (equal weights 1/3 each; inside "separate" 1/6 sector, 1/6 joint; weights fixed when all3 was defined and never
+# tuned). all3's three ingredients were chosen after the exp 19 specialists were seen; everything run after this date
+# (exp 23 estimated parameters, the new-seed check, no end date) uses these definitions unchanged.
 HP = dict(plugin=dict(lam=0.99, kappa=50.0), cluster=dict(h=1, lam=0.99, kappa=50.0),   # frozen: exp 12a --tune
           self=dict(kappa=50.0))                                                       # fixed, not tuned
 
@@ -258,6 +263,13 @@ def learned_path(name: str, Z, p, hp: dict | None = None) -> np.ndarray:
         qs, ss = list(band_grid_p(p)), self_qs(Z, p, **hp["self"])
         return e_sr_mix(Z, qs + ss, p, w=[0.5 / len(qs)] * len(qs) + [0.5 / len(ss)] * len(ss),
                         return_path=True)["M"]
+    if name == "all3":
+        qp, qs = list(band_grid_p(p)), list(separate_q(p))
+        ss = self_qs(Z, p, **hp["self"])
+        nv = len(LAM_S)
+        w = ([1 / 3 / len(qp)] * len(qp) + [1 / 6 / nv] * nv + [1 / 6 / (len(qs) - nv)] * (len(qs) - nv)
+             + [1 / 3 / len(ss)] * len(ss))
+        return e_sr_mix(Z, qp + qs + ss, p, w=w, return_path=True)["M"]
     if name in SELF_SINGLES:
         d, l = SELF_GRID[SELF_SINGLES.index(name)]
         return e_sr(Z, selfexcite_q(Z, p, d, l, **hp["self"]), p, return_path=True)["M"]
@@ -282,6 +294,17 @@ def band_grid_p(p) -> np.ndarray:
     return band_grid(1 - p[2] / (p[1] + p[2]), 1 - (p[1] + p[2]))[0]
 
 
+def separate_q(p, lam_s=LAM_S, lam_j=LAM_J) -> np.ndarray:
+    """The separate bettors as 3-band bets [len(lam_s) + len(lam_j), 3]: a bet on the sector miss alone (miss prob.
+    x lam_s, bands 1 and 2 in their null proportion) pays lam_s on any miss; a bet on the joint miss alone (x lam_j,
+    bands 0 and 1 in their null proportion) pays lam_j on a joint miss. Their e-values equal the Bernoulli bettors'."""
+    p = np.asarray(p, float)
+    ps, pj = p[1] + p[2], p[2]
+    qv = [np.array([1 - a * ps, a * p[1], a * p[2]]) for a in lam_s]
+    qj = [np.array([p[0] * (1 - b * pj) / (1 - pj), p[1] * (1 - b * pj) / (1 - pj), b * pj]) for b in lam_j]
+    return np.array(qv + qj)
+
+
 def e_sr_mixture(Z, Q, p, return_components: bool = False):
     """Average of the G constant-bet SR detectors (module docstring) over the last axis of Z (days 1..T).
 
@@ -300,4 +323,4 @@ def e_sr_mixture(Z, Q, p, return_components: bool = False):
 
 __all__ = ["categories", "e_values", "e_sr", "e_sr_mix", "alarms", "window_max", "mixture_q", "plugin_q",
            "duration_q", "selfexcite_q", "self_qs", "learned_path", "LEARNED", "HP", "SELF_GRID", "SELF_SINGLES",
-           "WINDOWS", "R_V", "R_C", "band_q", "band_grid", "band_grid_p", "e_sr_mixture", "BAND_LEARNED"]
+           "WINDOWS", "R_V", "R_C", "band_q", "band_grid", "band_grid_p", "separate_q", "e_sr_mixture", "BAND_LEARNED"]
