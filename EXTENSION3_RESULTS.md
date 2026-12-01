@@ -30,6 +30,8 @@ Setup throughout: K = 1 (market + one bank), α = β = 0.95, so under correct fo
   at the paper's break size and 33–41% faster for small and tiny breaks, because a 250-day window caps the evidence and SR does
   not. For e-detectors, γ = 10,000 *guarantees* ARL₀ ≥ 10,000 with no simulation; their method needs re-simulation for
   every horizon.
+- **On the paper's full GARCH model** (experiment 15, § 4.5), the no-end-date results hold. The breaks keep their
+  size, the iid calibration gives ARL₀ ≈ 10,000, and the rate mixture is 25–45% faster than their method.
 
 ---
 
@@ -319,6 +321,59 @@ method at its own 1,000-day thresholds (ARL₀ ≈ 7,750, i.e. *more* false alar
   days). Rate + self-exciting is faster at the paper's size and on clustering, but similar or slower on the medium,
   small and tiny breaks.
 
+### 4.5 Check on the full GARCH model (experiment 15)
+
+Experiment 14 simulated the miss record Z_t directly. Here Z_t comes from the paper's full pipeline instead:
+- DCC-GARCH-t returns;
+- VaR/CoVaR forecasts from the pre-break parameters;
+- the break `break_in_X = True` with β_post = 0.85, 0.80 and 0.75, the three GARCH breaks whose measured miss rates
+  defined experiment 14's paper, medium and small rate breaks;
+- t* ∈ {500, 5000}, M = 1,000 paths, each run up to t* + 30,000 days.
+
+The thresholds are experiment 14's, calibrated on iid null paths. Nothing is re-tuned.
+
+**The miss record after a GARCH break looks like the shortcut.**
+
+| break | sector rate after (shortcut) | joint rate after (shortcut) | P(miss \| miss yesterday) / P(miss) |
+|---|---|---|---|
+| paper's size (β = 0.85) | ×2.19–2.24 (×2.22) | ×4.03–4.09 (×4.07) | 0.86–0.88 |
+| medium (β = 0.80) | ×1.63–1.65 (×1.65) | ×2.28–2.37 (×2.31) | 0.88–0.93 |
+| small (β = 0.75) | ×1.26–1.28 (×1.27) | ×1.43–1.54 (×1.47) | 0.93–0.95 |
+
+- **The break keeps its size.** Rates in the windows 1–250, 251–1,000, 1,001–5,000 and 5,001–30,000 days after
+  the break agree to within noise. The paper's forecaster keeps the pre-break parameters and never re-estimates, so it
+  never adapts to the break.
+- **Misses are slightly *less* clustered than iid after a break.** A large loss raises the next day's forecast, which
+  makes a second miss less likely. Before the break, and on no-break paths, the ratio is 1.00.
+
+**Median days from break to alarm, all at ARL₀ = 10,000: GARCH (shortcut from § 4.4 in brackets).**
+
+| break | t* | theirs | rate | self-exc. | rate + self-exc. |
+|---|---|---|---|---|---|
+| paper's size | 500 | 174 (168) | **128** (121) | 184 (174) | 139 (132) |
+| paper's size | 5,000 | 179 (171) | **134** (121) | 170 (161) | 140 (129) |
+| medium | 500 | 397 (358) | **288** (279) | 449 (433) | 336 (319) |
+| medium | 5,000 | 396 (382) | **287** (284) | 419 (413) | 324 (313) |
+| small | 500 | 1,613 (1,502) | **882** (923) | 1,873 (1,779) | 1,111 (1,154) |
+| small | 5,000 | 1,483 (1,645) | **877** (963) | 1,861 (1,657) | 1,153 (1,094) |
+
+- **The conclusions carry over.**
+  - The rate mixture is 25–26% faster than their method at the paper's size, 27–28% for medium breaks and 41–45% for
+    small breaks; the shortcut gave 28–29%, 22–26% and 39–41%.
+  - On paths every detector catches, it fires before theirs on 80–90% of them.
+  - Rate + self-exciting beats their method in all 6 scenarios.
+- **Absolute delays are a few percent longer** on GARCH for every detector at the paper's size. The comparison between
+  detectors is unchanged.
+- **The self-exciting bet alone is roughly level with theirs.** That is expected, since GARCH-break misses do not
+  cluster.
+- **Checks (all PASS):**
+  - Pre-break miss rates equal the null (|z| ≤ 1.6).
+  - On 2,000 no-break GARCH paths of 80,000 days, misses are unclustered (ratio 1.002).
+  - The ARL₀ of every detector is within 1 SE of 10,000 (theirs 9,979, rate 9,786, self-exciting 9,687, rate +
+    self-exciting 9,906; SE ≈ 215). The iid calibration therefore carries over to the full model.
+- **Correlation clipping:** over these long paths the filtered correlation exceeded the CoVaR table's range
+  (|ρ| ≤ 0.9995) on 1 day out of about 360 million. That day is clipped to the table's edge.
+
 ---
 
 ## 5. Final result (Extensions 2–4)
@@ -342,10 +397,11 @@ control can be guaranteed without simulation.
 
 - **Simulation only, K = 1.** Real-data monitoring (the paper's application) and several banks (K = 5) are not done
   yet.
-- **Simulated misses, not GARCH, for the clustering break and the no-end-date runs.** The rate breaks there copy the
-  GARCH breaks' measured miss rates but not GARCH's day-to-day dependence. Two checks would close this gap:
-  - the paper's break at t* = 5,000 on the real GARCH model;
-  - a historical-simulation forecaster on GARCH data.
+- **Simulated misses, not GARCH, for the clustering break.** The no-end-date rate breaks were checked on the full GARCH
+  model (§ 4.5), and they agree. The clustering break has no GARCH counterpart yet. A historical-simulation forecaster
+  on GARCH data would be the realistic source of clustered misses.
+- **The paper's forecaster never re-estimates.** A forecaster that refits on a rolling window would partly adapt to a
+  break, so the miss rate would drift back toward 5%. That would shrink the advantage of keeping all evidence.
 - **Our bets are one-sided on the rate** (the rate mixture only bets on *more* misses). A forecaster that becomes too
   conservative would not be flagged.
 - **The oracle uses the old threshold.** The Extension 2 oracle comparison now also runs at the rate mixture's
@@ -361,6 +417,7 @@ control can be guaranteed without simulation.
 | oracle at the same threshold | `.venv/bin/python experiments/12b_oracle_threshold.py` | ~10 min |
 | clustering-only break | `.venv/bin/python experiments/13_cluster_break.py` (`--M 200` smoke test) | ~1 min |
 | no end date | `.venv/bin/python experiments/14_no_end_date.py` (`--M 100 --B 200` smoke test) | ~15 min |
+| no end date on the full GARCH model (needs experiment 14's outputs) | `.venv/bin/python experiments/15_garch_no_end_date.py` (`--M 100 --B 200` smoke test) | ~7 min |
 
 **Code:**
 - `src/edetectors.py`: `selfexcite_q`, `SELF_GRID`, `selfmix`/`allmix` in `learned_path`, and block-wise state;
@@ -370,5 +427,5 @@ control can be guaranteed without simulation.
 - `src/ecalibrate.py`: the cache key now includes detector names and the plug-in grid.
 
 **Outputs:**
-- `data/derived/exp13_*`, `data/derived/exp14_*`, `data/derived/forever/`;
+- `data/derived/exp13_*`, `data/derived/exp14_*`, `data/derived/forever/`, `data/derived/exp15/`;
 - figures in `docs/img/exp13_power.png`, `exp14_delay.png`, `exp14_false_alarms.png`.

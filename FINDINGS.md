@@ -2,7 +2,7 @@
 
 These are working notes for the STATS 223 project. They cover the paper, the repo, Extension 1 (the oracle), the
 concepts behind the comparison, Extension 2 (learned e-detectors), Extension 3 (a clustering bet) and Extension 4
-(monitoring with no end date). Last updated 2026-11-11, on branch `sahil-ext3`.
+(monitoring with no end date). Last updated 2026-11-30, on branch `sahil-ext3`.
 
 **Result files:**
 - [`EXTENSION.md`](EXTENSION.md): Extension 1;
@@ -90,7 +90,7 @@ Estimation error in the forecast model is deliberately excluded (Remark 3).
 | Extension 1: oracle e-SR detector, K = 1 | done (`EXTENSION.md`) |
 | Extension 2: learned e-detectors | done (§ 6 below; `EXTENSION2_RESULTS.md`) |
 | Extension 3: self-exciting plug-in bet, clustering-only break | done (§ 7 below; `EXTENSION3_RESULTS.md` §§ 1–3) |
-| Extension 4: monitoring with no end date | done (§ 8 below; `EXTENSION3_RESULTS.md` § 4) |
+| Extension 4: monitoring with no end date, plus a check on the full GARCH model | done (§ 8 below; `EXTENSION3_RESULTS.md` § 4) |
 
 ### Replication results
 - **Exact checks:** the detectors and threshold selection match the authors' unchanged R functions to about 6e-15.
@@ -309,10 +309,14 @@ Full write-up: `EXTENSION3_RESULTS.md` § 4.
   small and tiny breaks. Their 250-day window caps the evidence; SR does not.
 - **`allmix` beats their method in all 10 scenarios** (11–40% faster).
 - **Break timing:** delays are the same for breaks at day 500 and day 5,000.
+- **Checked on the full GARCH model** (experiment 15; `EXTENSION3_RESULTS.md` § 4.5):
+  - GARCH breaks keep their size for 30,000 days, and their misses are slightly *less* clustered than iid.
+  - The iid calibration gives ARL₀ ≈ 10,000 on no-break GARCH paths (all within 1 SE).
+  - The rate mixture is 25–26% faster than their method at the paper's size and 41–45% faster for small breaks.
 
 ## 9. Next steps
-- **GARCH realism checks:** the paper's break at t* = 5,000 on the real GARCH model, and a historical-simulation
-  forecaster on GARCH data.
+- **A historical-simulation forecaster on GARCH data:** a realistic source of clustered misses, and a forecaster that
+  adapts after a break.
 - **Several banks (K = 5):** the data are already simulated.
 - **A correlation-only break.**
 - **The real-data application.**

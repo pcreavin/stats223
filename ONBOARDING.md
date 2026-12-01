@@ -9,9 +9,9 @@ STATS 223 project: a Python replication of Dimitriadis & Hoga (2026), *Systemic 
 | Extension 1: time-varying oracle e-SR detector (K = 1) | done, written up | `EXTENSION.md` |
 | Extension 2: learned e-detectors (rate mixture, plug-in, cluster) vs their detector | done, written up | `EXTENSION2_RESULTS.md` (branch `sahil`) |
 | Extension 3: self-exciting plug-in bet; clustering-only break | done, written up | `EXTENSION3_RESULTS.md` §§ 1–3 (branch `sahil-ext3`) |
-| Extension 4: monitoring with no end date (average run length) | done, written up | `EXTENSION3_RESULTS.md` § 4 (branch `sahil-ext3`) |
+| Extension 4: monitoring with no end date (average run length), checked on the full GARCH model | done, written up | `EXTENSION3_RESULTS.md` § 4 (branch `sahil-ext3`) |
 
-Replication and Extension 1 are merged into `main` (and `paul`); Extensions 2–4 live on `sahil` / `sahil-ext3`. `FINDINGS.md` is the running summary of everything. Extension 1 code: `src/oracle.py`, `experiments/11_oracle_k1.py`. Extensions 2–4: `src/edetectors.py`, `src/ecalibrate.py`, `src/evaluation.py`, `src/zbreaks.py`, `src/forever.py`, `experiments/12*_*.py`, `13_cluster_break.py`, `14_no_end_date.py`.
+Replication and Extension 1 are merged into `main` (and `paul`); Extensions 2–4 live on `sahil` / `sahil-ext3`. `FINDINGS.md` is the running summary of everything. Extension 1 code: `src/oracle.py`, `experiments/11_oracle_k1.py`. Extensions 2–4: `src/edetectors.py`, `src/ecalibrate.py`, `src/evaluation.py`, `src/zbreaks.py`, `src/forever.py`, `experiments/12*_*.py`, `13_cluster_break.py`, `14_no_end_date.py`, `15_garch_no_end_date.py`.
 
 ## Setup
 ```bash
@@ -46,9 +46,9 @@ R (4.3.1, `cd r && Rscript -e 'renv::restore()'`) is only needed for the applica
 | `src/forever.py` | monitoring with no end date: block-wise runs, first-passage over a threshold grid, ARL calibration |
 
 ## Open questions (see `EXTENSION3_RESULTS.md` § 6 and `FINDINGS.md` § 9)
-- **GARCH realism checks for Extensions 3–4,** which used breaks simulated directly on Z_t:
-  - the paper's break at t* = 5,000 on the GARCH model;
-  - a historical-simulation forecaster on GARCH data.
+- **A historical-simulation forecaster on GARCH data,** for clustered misses from a real model. The no-end-date rate
+  breaks are already checked on the full GARCH model (`experiments/15_garch_no_end_date.py`, `EXTENSION3_RESULTS.md`
+  § 4.5).
 - **Several banks (K = 5):** the power sims already contain 5 banks.
 - **A correlation-only break.**
 - **The real-data application** with the e-detectors.
