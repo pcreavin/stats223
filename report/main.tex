@@ -1,0 +1,351 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,graphicx,xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage[font=small,labelfont=bf]{caption}
+\graphicspath{{../docs/img/}}
+\setlength{\parskip}{4pt}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Pinf}{\mathbb{P}_\infty}
+\newcommand{\Einf}{\mathbb{E}_\infty}
+
+\title{Catching Broken Risk Models Faster:\\ E-Detectors for Systemic-Risk Surveillance}
+\author{Paul Creavin \and Sahil Koita\\[2pt] \small STATS 223 final project}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Banks forecast tail risk every day, and regulators rely on those forecasts. Dimitriadis and Hoga (2026) monitor
+VaR and CoVaR forecasts with rolling-window detectors calibrated by simulation. We replicate their study and propose
+e-Shiryaev--Roberts detectors that bet against the forecaster on the same daily miss record. At the same
+false-alarm rate, a mixture of simple bets catches more breaks and catches them sooner: 60\% vs 35\% of late breaks,
+and 35--49 days sooner for mid-sample breaks. A self-exciting plug-in bet adds power when misses come in bursts, and
+mixing the two beats their method in all 18 fixed-horizon scenarios we tried. With no end date, matched on average run
+length, our edge grows as breaks get smaller (25\% faster at the paper's break size, 41--45\% for small breaks). The
+false-alarm guarantee of e-detectors needs no simulation at all. Code: \url{https://github.com/pcreavin/stats223}.
+\end{abstract}
+
+\section{The problem}
+
+In September 2008 two things went wrong at once. Each bank became much riskier on its own, and banks that normally
+move partly independently crashed on the same days. The first is \emph{individual} risk, measured by Value-at-Risk:
+$\mathrm{VaR}_t$ is the $\beta$-quantile of tomorrow's loss of the market (here the S\&P 500 Financials index) given
+today's information. The second is \emph{systemic} risk, measured by CoVaR: $\mathrm{CoVaR}_t$ is the
+$\alpha$-quantile of a bank's loss given that the market loss exceeds its VaR. We use $\alpha=\beta=0.95$.
+
+These forecasts come from models fitted on the past. When markets change, a model can quietly go stale and start
+understating risk. We want a detector that goes off fast when the forecasts break and rarely goes off when they are
+fine. This is a sequential change-detection problem.
+
+\paragraph{Misses are dice rolls under the null.} Each day $t$ we see only which band the losses fall in:
+\[
+Z_t=\begin{cases}0 & \text{market loss within VaR} \\ 1 & \text{market VaR miss, bank within CoVaR}\\
+2 & \text{joint miss: both exceeded}\end{cases}
+\qquad
+p=(0.95,\;0.0475,\;0.0025).
+\]
+The key fact from the paper is that if the forecasts are correct, $Z_1,Z_2,\dots$ are i.i.d.\ with law $p$, whatever
+the market is doing. So the null is fully specified:
+\[
+H_0:\ Z_t\overset{\text{iid}}{\sim}p\ \text{for all }t, \qquad
+H_1:\ Z_t\overset{\text{iid}}{\sim}p\ \text{for }t\le t^*,\ \text{then the law of }Z_t\text{ departs from }p,
+\]
+with $t^*$ and the post-change law unknown. We write $\Pinf$ for the no-change law and
+$\mathcal F_t=\sigma(Z_1,\dots,Z_t)$. A detector is a stopping time $\tau$ with respect to $\mathcal F_t$.
+
+\section{The current method and what it leaves open}
+
+Dimitriadis and Hoga look back over the last $m=250$ days (about a year). For a miss sequence $I_t$ with null rate $\pi$
+they combine two standardized window statistics, $D_t = \tfrac12\,\mathrm{UC}_t + \tfrac12\,\mathrm{IID}_t$:
+$\mathrm{UC}_t$ measures $|\bar I_{t-m+1:t}-\pi|$ (too many or too few misses), and $\mathrm{IID}_t$ is a Gini
+coefficient of the gaps between misses (clustering). They run one detector on the market VaR misses
+($I_t=\mathbf 1\{Z_t\ge1\}$) and one per bank on the joint misses ($I_t=\mathbf 1\{Z_t=2\}$). The ``Joint'' rule alarms
+when either crosses its threshold. Thresholds come from simulation (their Algorithm 1) so that
+$\Pinf(\tau\le n)\le\iota=10\%$ over $n=1000$ days, with the budget split between the two detectors.
+
+This leaves four things open:
+\begin{enumerate}\itemsep0pt
+\item They report only whether a break is caught by day 1,000, not how fast.
+\item The guarantee ends at day 1,000, and no alarm is possible before day 250.
+\item They call e-values ``overly conservative'' but never test it.
+\item The VaR and CoVaR detectors only share a false-alarm budget, so weak evidence in both cannot add up.
+\end{enumerate}
+Our question: using exactly the same information $Z_t$, can a betting-based detector close these gaps and detect breaks
+faster?
+
+\section{How we score a detector}
+
+False alarms are measured with no break; power and delay are measured with one. A lower threshold is faster but cries
+wolf more often. So, as when comparing tests at the same level, we fix the false-alarm rate for every detector.
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+Metric & Definition & Question\\ \midrule
+False-alarm rate & $\Pinf(\tau\le 1000)$ & How often does it cry wolf in four years?\\
+Power, any alarm & $\mathbb P_{t^*}(\tau\le 1000)$ & The paper's definition: any alarm counts\\
+Power, after the break & $\mathbb P_{t^*}(t^*<\tau\le 1000)$ & What share of breaks is caught after they happen?\\
+Detection delay & $\tau-t^*$ given $\tau>t^*$ & How many days from break to alarm?\\
+Average run length & $\mathrm{ARL}_0=\Einf[\tau]$ & With no end date: mean time to a false alarm\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+An alarm before $t^*$ has seen only pre-break data, which looks exactly like the null. It is luck, not detection, so we
+report both versions of power. We compare detection delays on the paths that every detector catches after the break,
+so a difference of medians is a plain subtraction. The last row is the classical criterion of Lorden (1971) and
+Pollak (1985) for monitoring with no end date (Section~\ref{sec:forever}).
+
+\section{Our detector: betting against the forecaster}
+
+\paragraph{e-Shiryaev--Roberts.} Each day we bet on $Z_t$ at odds $q_t$ against the forecaster's odds $p$. The bet
+pays $L_t=q_t(Z_t)/p(Z_t)$, where $q_t$ is \emph{predictable}, i.e.\ chosen using $Z_1,\dots,Z_{t-1}$ only. Each day a
+new bettor joins with \$1 and reinvests everything. Total wealth is
+\[
+M_t=\sum_{k=1}^{t}\prod_{j=k}^{t}L_j, \qquad M_t=(1+M_{t-1})\,L_t,\quad M_0=0,
+\]
+and we alarm at $\tau=\inf\{t: M_t\ge\gamma\}$. With a known post-change $q$, this is the Shiryaev--Roberts procedure
+(Shiryaev 1963; Roberts 1966), which is optimal for detecting a change from $p$ to $q$ (Pollak 1985; Pollak and
+Tartakovsky 2009). With learned or mixed bets it is an \emph{e-detector} in the sense of Shin, Ramdas and Rinaldo
+(2024). Because a new bettor starts every day, some bettor always started near $t^*$, so we never need to know the
+break day. Example: a bet that misses are twice as common pays $\times0.94$ on a normal day, $\times2$ on a sector miss
+and $\times4$ on a joint miss.
+
+\paragraph{Why false alarms stay rare.} Under $H_0$ every bet is fair:
+$\Einf[L_t\mid\mathcal F_{t-1}]=\sum_z q_t(z)=1$. Hence $\Einf[M_t\mid\mathcal F_{t-1}]=M_{t-1}+1$, so $M_t-t$ is a
+$\Pinf$-martingale and $M_t$ a nonnegative submartingale with $\Einf M_t=t$. Two guarantees follow with no simulation:
+\begin{itemize}\itemsep0pt
+\item \textbf{Fixed horizon} (Doob's maximal inequality; Ville 1939):
+$\Pinf\big(\max_{t\le n}M_t\ge\gamma\big)\le n/\gamma$. With $n=1000$ and $\gamma=10^4$ this is $\le10\%$.
+\item \textbf{No end date} (optional stopping applied to $M_t-t$): $\Einf[\tau]=\Einf[M_\tau]\ge\gamma$, so
+$\mathrm{ARL}_0\ge\gamma$.
+\end{itemize}
+Both hold for any predictable $q_t$, and for any convex combination of such detectors, because linearity preserves
+$\Einf M_t=t$. That is what lets us learn the bet and average over bets without losing validity.
+
+\paragraph{Calibration.} The Doob bound is loose: at $\gamma=10^4$ our detectors spend only 2--6\% of the 10\% budget. To
+compare like with like, and since the paper also calibrates by simulation, we \emph{calibrate} $\gamma$. Because $H_0$
+is fully specified, we simulate 20,000 i.i.d.\ null sequences exactly, record $\max_{t\le1000}M_t$, and take its 90th
+percentile $\hat\gamma$. For the rate mixture below $\hat\gamma\approx6{,}000$. On fresh no-break paths from the full
+market model, false alarms are 9.5--10.9\% for our detectors and 10.4\% for theirs.
+
+\paragraph{Which bet?} The one real design choice is $q_t$. Our realistic bettors see only $Z_t$, as their method does:
+\begin{itemize}\itemsep0pt
+\item \textbf{Rate mixture} (method of mixtures). Twelve constant bets that scale the sector-miss rate by
+$\{1.5,2,3\}$ and the joint-miss rate by $\{1.5,2,3,5\}$. We average their SR statistics with equal weights.
+\item \textbf{Self-exciting plug-in.} A stale model often fails in bursts. So we bet
+$\mathbb P(\text{miss today})=\sigma(a_t+b_t f_t)$, where $f_t=(x_t-\pi)/\pi$ and $x_t$ is an exponentially weighted
+share of recent misses with decay $\delta$. We fit $(a_t,b_t)$ on past days by recursive logistic regression: one Newton
+step a day, forgetting factor $\lambda$, a prior worth 50 days centred at the null ($b=0$), and $b\ge0$. The bet starts
+exactly at $p$. The joint share among misses is a shrunk running average. Instead of tuning $(\delta,\lambda)$ we
+average six plug-ins, $\delta\in\{0.7,0.9,0.97\}\times\lambda\in\{0.99,0.995\}$.
+\item \textbf{Rate + self-exciting.} Half the initial wealth on the 12 rate bets, half on the 6 plug-ins.
+\item \textbf{State oracle} (benchmark only). Knows the true $q_t$ each day, from the true GARCH volatilities and
+correlations.
+\end{itemize}
+After two misses in the last week, the rate mixture still bets a 7.5--15\% chance of a miss, while the self-exciting
+bettor bets about 25--30\%. In a calm month it bets about 3\%, below the null.
+
+\begin{center}\small
+\begin{tabular}{p{0.24\linewidth}p{0.34\linewidth}p{0.34\linewidth}}
+\toprule
+ & Their method & Our e-detector\\ \midrule
+Statistic & Miss counts and gaps in a 1-year window & Wealth from daily bets\\
+Memory & Forgets anything older than 250 days & Keeps all evidence since any start day\\
+Earliest alarm & Day 250 & Day 1\\
+Market and bank & Separate detectors, split budget & One bet on the joint band\\
+Needs a guess of the alternative & No & Yes ($q_t$), mitigated by mixing\\
+False alarms & $\le10\%$ by simulation & $\le10\%$ guaranteed, or by simulation\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Replication}
+
+We ported their method to Python: the detectors, Algorithm 1, the DCC-GARCH-$t$ data-generating process and the
+monitoring loop. Against their unchanged R functions, the detectors and threshold selection agree to $6\times10^{-15}$.
+All 48 critical values are within Monte Carlo error (max $|z|=2.2$). The size in their Tables 1--2 matches within
+$\pm1.1$ percentage points in all 14 cells, and all 192 power and delay cells of Figures 2--3 are within $3\sigma$. On the
+real data (Figures 5--6), our detector paths match their stored results to $7\times10^{-16}$, with identical first
+alarms. Their detector is our baseline throughout.
+
+\section{Results}
+
+\paragraph{Simulation design.} We use their DGP: a market index and one bank ($K=1$) follow a DCC-GARCH-$t$ model
+($\nu=5$). At $t^*$ the GARCH and DCC persistence rises from $0.70$ to $\beta_{\text{post}}=0.85$, while the forecasts
+keep the old parameters. Each scenario uses 2,000 paths of 1,000 days, and every detector sees the same paths, so
+comparisons are paired. Real data have no labels (we never know whether, or when, a model broke), so simulation is our
+answer key.
+
+\subsection{The paper's break}
+
+\begin{table}[h]\centering\small
+\caption{Power at the same 10\% false-alarm rate ($\alpha=\beta=0.95$, 2,000 paths). ``Any'' counts any alarm by day
+1,000 (the paper's definition); ``after'' counts only alarms after the break. The oracle uses our threshold; with no
+break its wealth is exactly $t$, so it never false-alarms.}
+\label{tab:power}
+\begin{tabular}{lccccc}
+\toprule
+Break day $t^*$ & Theirs: any & Theirs: after & Mixture: any & Mixture: after & State oracle\\ \midrule
+400 & 99\% & 97\% & 100\% & 97\% & 100\%\\
+700 & 89\% & 82\% & 96\% & 90\% & 98\%\\
+800 & 63\% & 55\% & 83\% & \textbf{76\%} & 94\%\\
+850 & 44\% & 35\% & 68\% & \textbf{60\%} & 89\%\\
+900 & 27\% & 17\% & 45\% & \textbf{37\%} & 78\%\\
+950 & 14\% & 4\% & 19\% & 10\% & 48\%\\
+Smaller break ($0.75$), $t^*=0$ & 38\% & 38\% & 52\% & 52\% & 47\%\\
+No break (false alarms) & 10.4\% & -- & 9.6\% & -- & 0\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]\centering\small
+\caption{Median days from break to alarm, on the paths all three detectors catch after the break.}
+\label{tab:delay}
+\begin{tabular}{lccccc}
+\toprule
+$t^*$ & Theirs & Mixture & Sooner by & Mixture fires first & State oracle\\ \midrule
+0 & 250 & 149 & 101 & 94\% & 136\\
+400 & 174 & 127 & 47 & 88\% & 78\\
+700 & 161 & 112 & 49 & 89\% & 60\\
+850 & 109 & 74 & 35 & 84\% & 42\\
+950 & 40 & 37 & 3 & 55\% & 23\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At the same false-alarm rate, the mixture catches more breaks at every break day: 60\% vs 35\% at $t^*=850$ when we
+count only alarms after the break (Table~\ref{tab:power}). The gap grows under that stricter definition. At $t^*=950$,
+their 14\% is mostly false alarms before the break; only 4\% of paths catch the break itself. For mid-sample breaks
+we fire 35--49 days sooner, and first on 84--89\% of paths (Table~\ref{tab:delay}). A break at $t^*=0$ mostly shows
+the cost of their window, since they cannot alarm before day 250. The oracle, at the same threshold, sits about halfway
+between us and perfect information. The other learned bets from our first round (a single plug-in and a fixed
+``cluster'' bet) were within a few points of the mixture.
+
+\subsection{When misses come in bursts}
+
+A model that reacts too slowly misses several days in a row in turbulent weeks and rarely in calm ones. To isolate
+this, we simulate $Z_t$ directly. Before $t^*$ it is exactly the null. After $t^*$ a hidden two-state Markov chain
+(calm/turbulent, turbulent spells of mean 20 days, 10\% of days turbulent) sets the miss probability. The calm rate is
+chosen so that the long-run miss rate stays at exactly 5\% and the joint share at 5\% of misses. Counting misses
+therefore shows nothing wrong; only the timing changes.
+
+\begin{table}[h]\centering\small
+\caption{Power after the break, same 10\% false-alarm rate, 2,000 paths per row. Rows give the miss probability in a
+turbulent spell and the break day.}
+\label{tab:cluster}
+\begin{tabular}{lcccc}
+\toprule
+Spell miss rate, $t^*$ & Theirs & Rate mixture & Self-exciting & Rate + self-exc.\\ \midrule
+25\%, 0 & 67\% & 72\% & \textbf{92\%} & 88\%\\
+25\%, 400 & 48\% & 53\% & \textbf{76\%} & 69\%\\
+40\%, 400 & 84\% & 72\% & \textbf{98\%} & 97\%\\
+40\%, 800 & 35\% & 35\% & \textbf{67\%} & 55\%\\
+No break (false alarms) & 10.2\% & 9.9\% & 9.6\% & 9.5\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The self-exciting bettor wins clearly (Table~\ref{tab:cluster}). It catches 67\% of late, strong-burst breaks against
+their 35\%, and fires before their method on 89--97\% of paths once spells reach 25\%. Our earlier fixed cluster bet was
+the worst detector here (28--67\%). The catch is on the paper's break, where misses just become more common. There the
+self-exciting bettor alone is weaker (44\% vs 60\% at $t^*=850$), because chasing bursts that happen by chance forces a
+higher threshold. Mixing the two keeps most of both. Rate + self-exciting reaches 57\% vs their 35\% at $t^*=850$ and
+76 vs 107 days delay, and it beats their method in all 18 fixed-horizon scenarios we ran.
+
+\subsection{Monitoring with no end date}\label{sec:forever}
+
+A supervisor never stops monitoring, so there is no day 1,000. Over an unlimited horizon every detector eventually
+false-alarms, so we match all detectors on $\mathrm{ARL}_0=10{,}000$ days (about one false alarm every 40 years),
+calibrated on 2,000 null paths of up to 80,000 days. For our detectors $\gamma=10^4$ would already guarantee this by
+optional stopping. Calibration gives $\hat\gamma=7{,}611$ (rate), $6{,}859$ (self-exciting) and $7{,}304$ (rate +
+self-exciting). Their method has no such bound. Kept as they are, its 1,000-day thresholds give
+$\mathrm{ARL}_0\approx7{,}750$, so we scale both of its thresholds by $s=1.031$. Breaks inflate the sector and joint
+miss rates by the amounts measured from GARCH breaks (paper's size: $\times2.22/\times4.07$; medium:
+$\times1.65/\times2.31$; small: $\times1.27/\times1.47$; tiny: $\times1.15/\times1.25$) at $t^*\in\{500,5000\}$, with
+1,000 paths each.
+
+\begin{table}[h]\centering\small
+\caption{Median days from break to alarm, $\mathrm{ARL}_0=10{,}000$ for every detector, break on day 500. Day 5,000
+looks the same. $D$ is the per-day Kullback--Leibler divergence of the post-break law from $p$.}
+\label{tab:forever}
+\begin{tabular}{lccccc}
+\toprule
+Break (sector-miss rate after) & $D$ (nats/day) & Theirs & Rate mixture & Self-exciting & Rate + self-exc.\\ \midrule
+Paper's size ($\times2.22$) & 0.031 & 168 & \textbf{121} & 174 & 132\\
+Medium ($\times1.65$) & 0.0097 & 358 & \textbf{279} & 433 & 319\\
+Small ($\times1.27$) & 0.0018 & 1,502 & \textbf{923} & 1,779 & 1,154\\
+Tiny ($\times1.15$) & 0.0006 & 2,934 & \textbf{1,875} & 3,984 & 2,324\\
+Bursts, rate unchanged & -- & 623 & 538 & \textbf{367} & 411\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.92\linewidth]{exp14_delay.png}
+\caption{Median delay against break size, all detectors at $\mathrm{ARL}_0=10{,}000$ (log scales).}
+\label{fig:forever}
+\end{figure}
+
+The smaller the break, the bigger our edge (Table~\ref{tab:forever}, Figure~\ref{fig:forever}). The rate mixture is
+28\% faster at the paper's size and 33--41\% faster for small and tiny breaks. The reason is memory. The expected
+evidence a 250-day window can hold is $250D$: about 7.8 nats at the paper's break, but only 0.45 nats for the small
+break. Their statistic therefore never builds up much signal. SR multiplies in every day's likelihood ratio since some
+start point, so its evidence keeps growing for as long as the break lasts. Rate + self-exciting beats their method in
+all 10 scenarios (11--40\% faster). Even at the guaranteed $\gamma=10^4$, with no simulation and fewer false alarms
+than their method at its own thresholds, the rate mixture is faster on every rate break except the tiny one at
+$t^*=5000$, where the two essentially tie.
+
+\paragraph{Check on the full market model.} The table above simulates $Z_t$ directly. We reran the three GARCH breaks
+($\beta_{\text{post}}=0.85,0.80,0.75$) through the paper's full pipeline, over up to 35,000 days.
+\begin{itemize}\itemsep0pt
+\item The break keeps its size for 30,000 days, with the same miss-rate multipliers as above.
+\item Misses after the break are slightly \emph{less} clustered than i.i.d.: $\mathbb P(\text{miss}\mid\text{miss
+yesterday})/\mathbb P(\text{miss})\approx0.87$--$0.95$, because a large loss raises the next day's forecast.
+\item On 2,000 no-break paths of 80,000 days, every detector's $\mathrm{ARL}_0$ is within one standard error of 10,000,
+so the i.i.d.\ calibration carries over.
+\item The rate mixture is 25--26\% faster than their method at the paper's size (e.g.\ 134 vs 179 days at
+$t^*=5000$) and 41--45\% faster for small breaks (877 vs 1,483), essentially the same as the shortcut.
+\end{itemize}
+
+\section{Discussion}
+
+At the same false-alarm rate, betting catches more breaks, and catches them sooner, than the paper's window
+detectors, using exactly the same information. Which bet is best depends on how the model fails. Betting that misses
+became more common wins when risk is under-forecast. Betting that misses follow misses wins when the model reacts too
+slowly. Mixing the two keeps most of both, so we do not have to guess. With no end date the advantage grows for small
+breaks, which is where e-detectors should shine: their wealth keeps all the evidence, while a window forgets after a
+year. And e-detectors are not ``overly conservative'' once they are calibrated the same way as their competitor. Even
+uncalibrated, they come with a guarantee that needs no simulation and holds over any horizon.
+
+\paragraph{Limitations and next steps.}
+\begin{itemize}\itemsep0pt
+\item Everything is simulation with one bank. With $K$ banks, one bettor per bank, averaged, would let weak signals add
+up. A correlation-only break would be a pure systemic-risk test.
+\item Our rate bets are one-sided, so a forecaster that becomes too conservative would not be flagged.
+\item The paper's forecaster never re-estimates. A forecaster that refits would partly adapt after a break, which would
+shrink the value of long memory.
+\item We have not yet run our detectors on the real 2008, COVID and 2025 data.
+\end{itemize}
+
+\begin{thebibliography}{9}\small\itemsep0pt
+\bibitem{dh} Dimitriadis, T.\ and Hoga, Y.\ (2026). Systemic risk surveillance. arXiv:2601.08598.
+\bibitem{lorden} Lorden, G.\ (1971). Procedures for reacting to a change in distribution. \emph{Ann.\ Math.\
+Statist.}\ 42, 1897--1908.
+\bibitem{pollak} Pollak, M.\ (1985). Optimal detection of a change in distribution. \emph{Ann.\ Statist.}\ 13,
+206--227.
+\bibitem{pt} Pollak, M.\ and Tartakovsky, A.\ G.\ (2009). Optimality properties of the Shiryaev--Roberts procedure.
+\emph{Statistica Sinica} 19, 1729--1739.
+\bibitem{roberts} Roberts, S.\ W.\ (1966). A comparison of some control chart procedures. \emph{Technometrics} 8,
+411--430.
+\bibitem{shin} Shin, J., Ramdas, A.\ and Rinaldo, A.\ (2024). E-detectors: a nonparametric framework for sequential
+change detection. \emph{New England Journal of Statistics in Data Science}.
+\bibitem{shiryaev} Shiryaev, A.\ N.\ (1963). On optimum methods in quickest detection problems. \emph{Theory Probab.\
+Appl.}\ 8, 22--46.
+\bibitem{ville} Ville, J.\ (1939). \emph{\'Etude critique de la notion de collectif}. Gauthier-Villars, Paris.
+\end{thebibliography}
+
+\end{document}
