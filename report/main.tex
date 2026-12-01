@@ -138,7 +138,8 @@ $\hat\gamma\approx4{,}200$ at day $t$ needs only about $\log(\hat\gamma/t)$ nats
 not $\log\hat\gamma\approx8.3$.
 
 \paragraph{What to bet on.} The bet is the only design choice, and the null gives no guidance about it. We use four bets,
-each aimed at a way models fail; all were fixed before the experiments in \S\ref{sec:map} and none was tuned.
+each aimed at a way models fail. The first three were fixed before the experiments in \S\ref{sec:map} and none was
+tuned; the fourth combines them.
 \begin{itemize}\itemsep1pt
 \item \textbf{Rate mixture} (models that understate risk). A grid of 23 constant alternatives that scale the market
 miss rate by $\{0.7,1,1.25,1.5,2,3\}$ and the bank's miss rate given a market miss by $\{1,1.5,2,3\}$; we average the
@@ -203,8 +204,8 @@ detector is held to the same 10\% false-alarm rate (theirs by DH's published thr
 we check on separate no-break paths that each one achieves it (9--11\%). Comparisons with theirs use McNemar's test
 per scenario; scenarios share random draws, so counts of significant differences are descriptive. Our Python port of
 DH's method matches their R code to $6\times10^{-15}$, all 48 of their critical values within Monte Carlo error, their
-Tables 1--2 within 1.1 points and all 192 power and delay cells of their Figures 2--3 within $3\sigma$; their detector,
-run from our simulated bands, reproduces their alarm days exactly.
+Tables 1--2 within 1.1 points and all 192 power and delay cells of their Figures 2--3 within $3\sigma$, and on their
+real data our detector paths match their stored results to $7\times10^{-16}$.
 
 % ============================================================================ 5
 \section{Results}
@@ -310,10 +311,10 @@ bettor helps by 1--5 points when both move and costs 9--13 points when only the 
 
 \begin{remark}[Why pooling costs on joint-only failures]\label{rem:pool}
 An average of $G$ detectors satisfies $M_t\ge\max_g M^{(g)}_t/G$, so it needs at most $\log G$ more evidence than its
-best member, and in a typical path about that much. The 23-bet pooled grid contains the ideal bet for a joint-only
+best member, and about that much when one bet dominates. The 23-bet pooled grid contains the ideal bet for a joint-only
 failure (``market unchanged, joint misses $\times3$''), which gains 3.5 nats per 1,000 days, but carries an entry cost of
 $\log 23\approx3.1$ nats; the separate joint-miss bettor has four bets, costing $\log4\approx1.4$. The difference, about
-500 days of evidence, is the 10-point gap. A grid with no matching bet, such as 12 bets that all raise the market miss
+500 days of evidence at that rate, accounts for the 10-point gap. A grid with no matching bet, such as 12 bets that all raise the market miss
 rate, pays instead every day, $\KL(r\|q)$ for its best bet $q$, and loses badly (47\% vs their 74\% for spillover
 $\times1.75$).
 \end{remark}
