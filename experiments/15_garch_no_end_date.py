@@ -56,14 +56,17 @@ def garch_Z(M, n, t_star, beta_post, seed, chunk=100):
     return Z
 
 
+DETS, TAG = fv.DETECTORS, ""        # --frozen: fv.FROZEN, outputs tagged "_frozen" (Sahil's originals untouched)
+
+
 def thresholds(cal):
     c = cal.set_index("detector").threshold
-    return {d: (float(c[d]), 1.0 if d == "theirs" else float(ARL0)) for d in fv.DETECTORS}
+    return {d: (float(c[d]), 1.0 if d in ("theirs", "sep") else float(ARL0)) for d in DETS}
 
 
 def first_days(Z, thr):
     out = {}
-    for d in fv.DETECTORS:
+    for d in thr:
         first = fv.run(d, Z, sorted(thr[d]), LEVEL)
         order = np.argsort(thr[d])
         out[f"{d}_cal"], out[f"{d}_ref"] = first[:, np.where(order == 0)[0][0]], first[:, np.where(order == 1)[0][0]]
@@ -80,7 +83,7 @@ def miss_stats(Z, lo, hi):
 
 
 def compute(kind, t, M, thr, force):
-    f = OUT / f"days_{kind}_t{t}_M{M}_s{SEED}.npz"
+    f = OUT / f"days_{kind}_t{t}_M{M}_s{SEED}{TAG}.npz"
     fz = OUT / f"miss_{kind}_t{t}_M{M}_s{SEED}.csv"
     if f.exists() and fz.exists() and not force:
         return
@@ -96,7 +99,7 @@ def compute(kind, t, M, thr, force):
 
 
 def null_arl(thr, B, force):
-    f = OUT / f"null_B{B}_s{NULL_SEED}_T{fv.CAL_T}.npz"
+    f = OUT / f"null_B{B}_s{NULL_SEED}_T{fv.CAL_T}{TAG}.npz"
     if f.exists() and not force:
         with np.load(f) as z:
             return {k: z[k] for k in z.files}
@@ -126,23 +129,27 @@ def main():
     ap.add_argument("--M", type=int, default=1000)
     ap.add_argument("--B", type=int, default=fv.CAL_B)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--frozen", action="store_true", help="the frozen detector set (outputs tagged _frozen)")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    cal = fv.calibrate_arl()
+    global DETS, TAG
+    if a.frozen:
+        DETS, TAG = fv.FROZEN, "_frozen"
+    cal = fv.calibrate_arl(names=DETS, B=a.B)
     thr = thresholds(cal)
     for kind, t in GRID:
         compute(kind, t, a.M, thr, a.force)
     null = null_arl(thr, a.B, a.force)
 
-    short = pd.read_csv(paths.DERIVED / f"exp14_M{a.M}_s{SEED}_summary.csv")
+    short = pd.read_csv(paths.DERIVED / f"exp14_M{a.M}_s{SEED}{TAG}_summary.csv")
     rows, miss, common = [], [], []
     for kind, t in GRID:
-        with np.load(OUT / f"days_{kind}_t{t}_M{a.M}_s{SEED}.npz") as z:
+        with np.load(OUT / f"days_{kind}_t{t}_M{a.M}_s{SEED}{TAG}.npz") as z:
             days = {k: z[k] for k in z.files}
         for k, r in summarise(days, t).items():
             det, th = k.rsplit("_", 1)
             rows.append(dict(scenario=kind, t_star=t, detector=det, threshold=th, model="garch", **r))
-        for det, r in ev.common_delays({d: days[f"{d}_cal"] for d in fv.DETECTORS}, t).items():
+        for det, r in ev.common_delays({d: days[f"{d}_cal"] for d in DETS}, t).items():
             common.append(dict(scenario=kind, t_star=t, detector=det, **r))
         m = pd.read_csv(OUT / f"miss_{kind}_t{t}_M{a.M}_s{SEED}.csv")
         miss.append(m.assign(scenario=kind, t_star=t))
@@ -150,7 +157,7 @@ def main():
     s = short[short.scenario.isin(list(BREAKS))].assign(model="shortcut")
     both = pd.concat([tab, s[tab.columns]])
     miss, common = pd.concat(miss), pd.DataFrame(common)
-    stem = OUT / f"exp15_M{a.M}_s{SEED}"
+    stem = OUT / f"exp15_M{a.M}_s{SEED}{TAG}"
     both.to_csv(f"{stem}_summary.csv", index=False)
     miss.to_csv(f"{stem}_miss.csv", index=False)
     common.to_csv(f"{stem}_common.csv", index=False)
@@ -169,7 +176,7 @@ def main():
                           ("false_alarm", "false alarm before the break")):
             print(f"\n=== {name}: GARCH vs shortcut, every detector at ARL0 = 10,000 ===")
             print(c.pivot_table(index=["scenario", "t_star"], columns=["detector", "model"], values=col)
-                  .reindex(order, level=0)[[(d, m) for d in fv.DETECTORS for m in ("garch", "shortcut")]].to_string())
+                  .reindex(order, level=0)[[(d, m) for d in DETS for m in ("garch", "shortcut")]].to_string())
         print("\n=== GARCH: median delay on paths every detector catches, and share where ours fires first ===")
         print(common.pivot_table(index=["scenario", "t_star"], columns="detector",
                                  values=["delay_median", "first_vs_ref"]).reindex(order, level=0).to_string())
@@ -190,7 +197,7 @@ def main():
           + f"; no-break: {int(ms[3])} of {int(ms[4]):,})")
     chk.append(("no-break GARCH paths: misses not clustered (ratio within 0.05 of 1)", f"{ms[2]:.3f}",
                 bool(abs(ms[2] - 1) < 0.05)))
-    for det in fv.DETECTORS:
+    for det in DETS:
         d = null[f"{det}_cal"]
         x = np.where(np.isfinite(d), d, fv.CAL_T)
         arl, se, cens = x.mean(), x.std(ddof=1) / np.sqrt(a.B), float(np.mean(~np.isfinite(d)))
