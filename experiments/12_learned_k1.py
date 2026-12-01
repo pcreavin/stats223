@@ -35,10 +35,11 @@ def head(window=HEADLINE):
 
 
 LABEL = dict(theirs="theirs (Joint)", oracle="oracle (true q, γ = n/ι)", rate="rate mixture", plugin="plug-in",
-             cluster="cluster", combined="combined")
+             cluster="cluster", combined="combined", selfmix="self-exciting mix", allmix="rate + self-exciting")
 STYLE = dict(theirs=dict(color="#6b6b6b", marker="o", ls="-"), oracle=dict(color="#1f1f1f", marker="", ls="--"),
              rate=dict(color="#2a78d6", marker="s", ls="-"), plugin=dict(color="#eb6834", marker="^", ls="-"),
-             cluster=dict(color="#1baf7a", marker="D", ls="-"), combined=dict(color="#eda100", marker="v", ls="-"))
+             cluster=dict(color="#1baf7a", marker="D", ls="-"), combined=dict(color="#eda100", marker="v", ls="-"),
+             selfmix=dict(color="#e87ba4", marker="P", ls="-"), allmix=dict(color="#008300", marker="X", ls="-"))
 
 
 def is_break(t, bp):
@@ -63,15 +64,20 @@ def compute(args):
     """Alarm days [M] of theirs and the learned detectors for one scenario and level, cached (oracle: see load)."""
     t, bp, lv, force = args
     f = cache_path(t, bp, lv)
-    if f.exists() and not force:
+    days = {}
+    if f.exists() and not force:                                  # compute only detectors added since the cache
+        with np.load(f) as z:
+            days = {k: z[k] for k in z.files}
+    todo = [n for n in ed.LEARNED if f"{n}_cal_{WINDOWS[0]}" not in days]
+    if not todo and days:
         return
     cal = ec.calibrate()
     a, meta = sims_io.load_sim(power_sims.name(1, lv, t, bp, M, SEED))
     assert meta["break_in_X"] and meta["t_star"] == t
     Z = ed.categories(a["I_VaR"], a["I_CoVaR"][:, 0])
     p = oracle.p_null(lv)
-    days = dict(theirs=M_WIN - 1 + a["rl_covar"][:, -1])
-    for name in ed.LEARNED:
+    days["theirs"] = M_WIN - 1 + a["rl_covar"][:, -1]
+    for name in todo:
         path = ed.learned_path(name, Z, p)
         for w in WINDOWS:
             win = {w: ed.WINDOWS[w]}

@@ -10,6 +10,10 @@ STATS 223 project: a Python replication of Dimitriadis & Hoga (2026), *Systemic 
 | Ext 2: learned e-detectors (exp 12, 12a) | done | `EXTENSION.md` § 2 |
 | Ext 3: model oracle (exp 12b), band mixture (exp 13) | model oracle done; band mixture one scenario only | `EXTENSION.md` § 3 |
 | Ext 4: break scenarios (exp 14–17) | every scenario screened with a verdict; path sets cached for the paper's break, exp 14, contagion and spillover | `SCENARIOS.md` |
+| Sahil: self-exciting bet on a clustering-only break; monitoring with no end date (ARL), checked on the full GARCH model | done, written up (Sahil calls these Extensions 3–4) | `EXTENSION.md` § 5, `EXTENSION3_RESULTS.md` |
+| Final report draft (LaTeX) | draft | `report/main.tex`, `report/main.pdf` |
+
+**Numbering clash.** Sahil's scripts reuse experiment numbers 12b–15 for different experiments: `12b_oracle_threshold.py`, `13_cluster_break.py`, `14_no_end_date.py`, `15_garch_no_end_date.py` (vs `12b_model_oracle_k1.py`, `13_band_mixture_k1.py`, `14_clustering_break.py`, `15_clustering_screen.py`). Cite experiments by file name until they are renumbered.
 
 ## Next steps
 1. **Tidy the scenarios.** One registry (`src/scenarios.py`): scenario name → DGP and forecaster settings → a cached path set at t\* ∈ {0, 400, 700, 850, 950}, both levels, M = 2000, seed 2026. Move the regime simulator (in `experiments/15_clustering_screen.py`) into `src/dgp.py`. Pick the benchmark set from the `SCENARIOS.md` status table.
@@ -50,6 +54,8 @@ In a new git worktree also run `git submodule update --init`, and `cd r && Rscri
 | `src/dgp.py` | DCC-GARCH-t DGP and forecast filter. Optional breaks: `beta_post`, `alpha_post`, `omega_post`, `dcc_break`, `rho_post` (contagion), `spill_kappa` (spillover); `return_true` gives the true sd and correlation; `alt_filters` runs extra forecast filters |
 | `src/power_sims.py`, `src/null_sims.py`, `src/sims_io.py` | cached path sets |
 | `src/oracle.py` | true band probabilities q_t (state oracle, spillover-aware) and the model oracle |
-| `src/edetectors.py` | e-SR detector, mixtures (`e_sr_mix`, `e_sr_mixture`), learned bets (rate, plug-in, cluster, combined), band grid, alarm helpers |
-| `src/ecalibrate.py`, `src/evaluation.py` | threshold calibration on null bands; paired comparison statistics |
+| `src/edetectors.py` | e-SR detector, mixtures (`e_sr_mix`, `e_sr_mixture`), learned bets (rate, plug-in, cluster, combined), band grid, self-exciting plug-in (`selfexcite_q`, `selfmix`, `allmix`), alarm helpers |
+| `src/ecalibrate.py`, `src/evaluation.py` | threshold calibration on null bands; paired comparison statistics; `common_delays` (delays on paths every detector catches) |
+| `src/zbreaks.py` | breaks simulated directly on Z_t: clustering-only (hidden calm/turbulent chain) and rate breaks |
+| `src/forever.py` | monitoring with no end date: block-wise runs, first-passage over a threshold grid, ARL calibration |
 | `src/their_*.py` | loaders for their stored `.rds` results |

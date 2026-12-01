@@ -69,9 +69,15 @@ def calibrate(B, force):
     t0 = time.time()
     cal = ec.calibrate(B=B, force=force)
     print(f"calibration (B={B}, seed={ec.CAL_SEED}) ready in {time.time() - t0:.0f}s")
+    singles = ec.calibrate(names=ed.SELF_SINGLES, B=B, force=force)          # sensitivity table only
     with pd.option_context("display.width", 200, "display.float_format", "{:.4g}".format):
-        print(cal.pivot_table(index=["level", "detector"], columns="window",
-                              values=["gamma_hat", "se", "size_ville"]).to_string())
+        print(pd.concat([cal, singles]).pivot_table(index=["level", "detector"], columns="window",
+                                                    values=["gamma_hat", "se", "size_ville"]).to_string())
+    old = paths.DERIVED / "ecal" / f"gamma_B{B}_s{ec.CAL_SEED}_i{IOTA:g}_3bbbd716.csv"   # Extension 2's cache
+    if old.exists():
+        o = pd.read_csv(old).set_index(["detector", "level", "window"]).gamma_hat
+        n = cal.set_index(["detector", "level", "window"]).gamma_hat.loc[o.index]
+        print(f"\nExtension 2 thresholds reproduced exactly: {'PASS' if np.allclose(o, n, rtol=1e-12) else 'FAIL'}")
     rows = []
     for lv in (0.9, 0.95):
         p = oracle.p_null(lv)

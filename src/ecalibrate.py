@@ -48,16 +48,18 @@ def bootstrap_se(maxima: np.ndarray, iota: float = IOTA, n_boot: int = 200, seed
     return float(np.quantile(maxima[idx], 1 - iota, axis=1).std(ddof=1))
 
 
-def _hp_tag(hp: dict | None) -> str:
+def _tag(names, levels, hp: dict | None) -> str:
+    """Cache key: detector names, levels and every setting the detectors depend on."""
     full = {k: dict(v, **(hp or {}).get(k, {})) for k, v in ed.HP.items()}
-    s = json.dumps(dict(hp=full, lam_s=ed.LAM_S, lam_j=ed.LAM_J), sort_keys=True)
+    s = json.dumps(dict(names=list(names), levels=list(levels), hp=full, lam_s=ed.LAM_S, lam_j=ed.LAM_J,
+                        self_grid=ed.SELF_GRID), sort_keys=True)
     return hashlib.sha1(s.encode()).hexdigest()[:8]
 
 
 def calibrate(names=ed.LEARNED, levels=(0.9, 0.95), B: int = CAL_B, seed: int = CAL_SEED, iota: float = IOTA,
               hp: dict | None = None, force: bool = False) -> pd.DataFrame:
     """gamma_hat (and bootstrap SE, Ville size) per detector, level and window; cached in data/derived/ecal/."""
-    f = paths.DERIVED / "ecal" / f"gamma_B{B}_s{seed}_i{iota:g}_{_hp_tag(hp)}.csv"
+    f = paths.DERIVED / "ecal" / f"gamma_B{B}_s{seed}_i{iota:g}_{_tag(names, levels, hp)}.csv"
     if f.exists() and not force:
         return pd.read_csv(f)
     rows = []

@@ -8,6 +8,7 @@ All extensions use K = 1 (sector X plus one bank), the paper's DCC-GARCH-t DGP, 
 | 2 | learned e-detectors that see only the misses: rate mixture, plug-in, cluster, combined | 12, 12a |
 | 3 | model oracle (knows β_post, not t*) and band mixture | 12b, 13 |
 | 4 | break scenarios: which failures are detectable at all | 14–17 (`SCENARIOS.md`) |
+| 5 | self-exciting bet on a clustering-only break; monitoring with no end date (Sahil) | `12b_oracle_threshold`, `13_cluster_break`, `14_no_end_date`, `15_garch_no_end_date` (`EXTENSION3_RESULTS.md`) |
 
 ## Background: the paper's detector vs an e-detector
 
@@ -188,8 +189,11 @@ the null law of Z_t **exactly** iid categorical(p), so it can be simulated witho
   no-break power scenario), the calibrated detectors' false-alarm rates are 9.5–10.9%, all within 3 SE of 10%, in both
   windows.
 - **The oracle can't be calibrated this way.** Under the null it bets exactly p, so M_t = t with no randomness: any
-  γ > 1000 gives 0% false alarms and any γ ≤ 1000 gives 100%. It keeps Extension 1's γ = 10,000. That threshold is
-  stricter than needed, so the oracle is **not a strict upper bound** (see finding 3).
+  γ > 1000 gives 0% false alarms and any γ ≤ 1000 gives 100%. Extension 1 used γ = 10,000, which is stricter than
+  needed, so at that threshold the oracle is **not a strict upper bound**. For a like-for-like comparison,
+  `experiments/12b_oracle_threshold.py` reruns it on the same paths at **the rate mixture's γ̂ ≈ 6,046**. Its alarm
+  days at γ = 10,000 reproduce experiment 11 exactly (9/9 PASS). The tables in §§ 2.4.1b and 2.4.2b use this
+  same-threshold oracle.
 
 ---
 
@@ -224,6 +228,35 @@ the null law of Z_t **exactly** iid categorical(p), so it can be simulated witho
   t* = 800 the share of paths with a false alarm before the break is 6.2–6.8% for the learned detectors and 8.3% for
   theirs. All of them spend the same 10% budget over the whole period, but the e-detectors spend less of it early.
 
+#### 2.4.1b Power counting only alarms after the break
+
+The table above uses the paper's definition: **any** alarm by day 1000 counts, even one before the break. An alarm
+before t* only saw pre-break data, which looks exactly like the null, so it is luck rather than detection. Counting
+only alarms after the break (α = β = 0.95):
+
+| t* | β_post | theirs | oracle, γ = 10,000 | **oracle, same γ as rate** | rate | plug-in | cluster | combined |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.85 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 400 | 0.85 | 0.966 | 1.000 | 1.000 | 0.974 | 0.984 | 0.986 | 0.978 |
+| 700 | 0.85 | 0.820 | 0.973 | 0.983 | 0.903 | 0.912 | 0.905 | 0.912 |
+| 800 | 0.85 | 0.549 | 0.921 | 0.943 | 0.762 | 0.776 | 0.764 | 0.776 |
+| 850 | 0.85 | 0.352 | 0.840 | 0.885 | 0.604 | 0.626 | 0.598 | 0.620 |
+| 900 | 0.85 | 0.170 | 0.707 | 0.781 | 0.368 | 0.384 | 0.351 | 0.382 |
+| 950 | 0.85 | 0.040 | 0.351 | 0.478 | 0.102 | 0.106 | 0.090 | 0.110 |
+| 0 | 0.80 | 0.898 | 0.977 | 0.989 | 0.978 | 0.958 | 0.958 | 0.977 |
+| 0 | 0.75 | 0.380 | 0.329 | 0.470 | 0.522 | 0.474 | 0.474 | 0.524 |
+
+- **The learned detectors' lead grows under this definition** (e.g. 0.60–0.63 vs 0.35 at t* = 850; 0.10 vs 0.04 at
+  t* = 950). They spend less of the false-alarm budget before the break, so they lose less when pre-break alarms are
+  removed.
+- **At the same threshold, the oracle beats every learned detector** for every break date. The learned detectors get
+  roughly halfway from their method to the oracle.
+- **The one exception is the small break from day 0** (0.47 vs 0.52). With a break at day 0 every alarm counts as
+  "after the break", and part of the learned detectors' 0.52 is their 10% false-alarm budget, which the oracle never
+  spends. The oracle's own threshold could be as low as γ = 1001 with no false alarms; it then catches 96% of small
+  breaks.
+
+
 #### 2.4.2 Detection time after the break
 
 ![Delays](docs/img/exp12_delays.png)
@@ -256,6 +289,30 @@ bootstrap 95% CI. Negative means earlier.
 | 950 | 0.85 | −2 (−6, 0) | −2 (−6, 0) | 0 (−3, 0) | −2 (−6, 0) | −5 |
 | 0 | 0.80 | **−67 (−73, −61)** | −21 (−26, −18) | −19 (−24, −14) | −57 (−62, −51) | −26 |
 | 0 | 0.75 | −28 (−35, −21) | −10 (−15, −7) | −9 (−14, −3) | −24 (−33, −18) | +104 |
+
+#### 2.4.2b Delays on the same paths, so the differences add up
+
+The two tables above use different statistics, so they don't add up:
+- the first gives each detector's median over the paths *it* catches;
+- the second gives the median of per-path *differences*.
+
+Here every column is the median delay on the paths **all six detectors catch after the break** (oracle at the same
+threshold as rate). "Rate sooner" is a plain subtraction: their median minus rate's median.
+
+| t* | β_post | paths | theirs | rate | plug-in | cluster | combined | oracle | rate sooner | rate fires first |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.85 | 2000 | 250 | 149 | 181 | 190 | 154 | 136 | 101 | 94% |
+| 400 | 0.85 | 1893 | 175 | 127 | 141 | 146 | 129 | 77 | 48 | 88% |
+| 700 | 0.85 | 1539 | 162 | 112 | 115 | 121 | 111 | 60 | 50 | 89% |
+| 800 | 0.85 | 995 | 133 | 91 | 90 | 96 | 89 | 48 | 42 | 88% |
+| 850 | 0.85 | 616 | 110 | 73 | 74 | 78 | 72 | 42 | 37 | 84% |
+| 900 | 0.85 | 272 | 77 | 54 | 55 | 57 | 53 | 34 | 23 | 82% |
+| 950 | 0.85 | 34 | 40 | 32 | 30 | 32 | 30 | 22 | 9 | 59% |
+| 0 | 0.80 | 1764 | 360 | 312 | 374 | 383 | 321 | 313 | 48 | 85% |
+| 0 | 0.75 | 512 | 559 | 522 | 573 | 573 | 522 | 672 | 37 | 75% |
+
+"Rate fires first" is the share of these paths where the rate mixture alarms strictly before their detector. The
+t* = 950 row rests on only 34 paths.
 
 **Why β_post = 0.75 looks slower in the first table but faster in the second.** The learned detectors catch many
 *more* paths than theirs (0.52 vs 0.38). The extra paths are the hard, slow ones, and they pull the median up. On the
@@ -361,11 +418,14 @@ The same pattern holds; detection rates by day 1000:
    days of data. An e-detector accumulates evidence from the first day, and at t* = 0 the rate mixture matches the
    oracle's timing (median delay 149 days for both). Even when held to the same day-250 start (§ 2.4.6), the
    e-detectors still win clearly.
-3. **They get about half way to the oracle, but the oracle is not a true ceiling.** At t* = 850 the result is
-   theirs 0.44, learned 0.67–0.70, oracle 0.84; the oracle's remaining edge includes its head start (M_t = t before
-   the break). On the small break the oracle scores *below* the learned detectors (0.33 vs 0.52). That is not because
-   knowing the truth hurts. The oracle's threshold of 10,000 is stricter than needed and can't be calibrated, so it
-   demands about 9.2 nats of evidence, which a small break rarely supplies in 1000 days.
+3. **They get about halfway to the oracle, once the oracle uses the same threshold** (§ 2.4.1b). After-break power at
+   t* = 850 is theirs 0.35, learned 0.60–0.63, oracle 0.885. Median delays at t* = 400, on the same paths, are 175,
+   127 and 77 days (§ 2.4.2b). The oracle's remaining edge includes its head start (M_t = t before the break).
+
+   At Extension 1's γ = 10,000 the oracle scored *below* the learned detectors on the small break (0.33 vs 0.52).
+   That was the threshold, not the knowledge: γ = 10,000 is stricter than needed and demands about 9.2 nats of
+   evidence. At the same threshold as rate it reaches 0.47. The remaining gap to 0.52 is the learned detectors'
+   false-alarm budget, which counts as "detection" when the break is at day 0.
 4. **The simple rate bet is best; betting on clustering doesn't help on this break.** The ranking is rate ≈ combined
    ≈ plug-in > cluster. Plug-in is marginally best on late breaks, and rate and combined are clearly best for early
    and small breaks. Two likely reasons the cluster bet lags:
@@ -392,7 +452,8 @@ The same pattern holds; detection rates by day 1000:
   Results on other break types may differ.
 - **Our bets are one-sided:** they only look for *too many* misses. Their UC part is two-sided and would also flag
   overly conservative forecasts.
-- **One DGP and one break family.** Other break types are now in `SCENARIOS.md` (§ 4 below).
+- **One DGP and one break family.** Other break types are now in `SCENARIOS.md` (§ 4 below); a clustering-only break with a self-exciting bet, and monitoring with no end date, are in § 5 below
+  ([`EXTENSION3_RESULTS.md`](EXTENSION3_RESULTS.md)).
 
 ### 2.7 Reproduce
 
@@ -403,6 +464,7 @@ The same pattern holds; detection rates by day 1000:
 | tuning | `experiments/12a_calibrate.py --tune` (then freeze `HP` in `src/edetectors.py`) |
 | calibration and size checks | `experiments/12a_calibrate.py` (about 2 min) |
 | results, tables, figures for both windows | `experiments/12_learned_k1.py --jobs 3` (about 4 min) |
+| oracle at the same threshold as rate (§§ 2.4.1b, 2.4.2b) | `experiments/12b_oracle_threshold.py` (about 10 min) |
 
 Code: `src/edetectors.py` (bets, `e_sr_mix`, `learned_path`), `src/ecalibrate.py` (γ̂), `src/evaluation.py` (paired
 statistics), `experiments/12a_calibrate.py`, `experiments/12_learned_k1.py`.
@@ -500,3 +562,35 @@ Which failures can any detector see? A catalogue of breaks, each calibrated and 
 - Timing (IID) failures with the miss rate held at nominal are mostly too difficult; only strong, long calm/turbulent regimes are feasible.
 - Dependence-only breaks (correlation contagion) are provably too difficult for K = 1: the joint-miss rate can rise at most about 1.65×.
 - A Gaussian risk model in a fat-tailed market looks conservative on its own VaR while joint crashes are underestimated, and is too difficult to detect.
+
+## 5. Self-exciting bet and monitoring with no end date (Sahil)
+
+Full write-up: [`EXTENSION3_RESULTS.md`](EXTENSION3_RESULTS.md), where these are called Extensions 3 and 4. The scripts reuse
+experiment numbers 12b–15, so cite them by file name: `experiments/13_cluster_break.py`, `14_no_end_date.py`,
+`15_garch_no_end_date.py`. Code: `src/edetectors.py` (`selfexcite_q`, `selfmix`, `allmix`), `src/zbreaks.py`,
+`src/forever.py`.
+
+### 5.1 A clustering bet that learns from the past (`13_cluster_break.py`)
+- **Self-exciting plug-in (`selfexcite_q`).** P(miss today) = logistic(a + b × recent miss share). (a, b) are
+  refitted each day by recursive logistic regression on past days only, starting at the null.
+- **No tuning.** Six settings of memory δ and forgetting λ are averaged (`selfmix`). The robust detector `allmix` puts
+  ½ on the 12 fixed rate bets and ½ on the 6 plug-ins.
+- **Clustering-only break** (average miss rate stays 5%): the self-exciting mix wins clearly. It reaches 67% vs 35%
+  for theirs with 40% bursts at t* = 800, and fires first on 89–97% of paths. The old `cluster` bet is the worst
+  detector there.
+- **Paper's GARCH break:** the self-exciting mix is weaker than the rate bets (44% vs 60% at t* = 850) because chasing
+  clusters forces a higher threshold. `allmix` stays within 1–5 points of the best.
+- **`allmix` beats their method in all 18 fixed-horizon scenarios** of the two experiments.
+
+### 5.2 Monitoring with no end date (`14_no_end_date.py`, `15_garch_no_end_date.py`)
+- **Yardstick:** the average run length to a false alarm, ARL₀ = 10,000 days for every detector.
+  - **Ours:** e-detectors are guaranteed ARL₀ ≥ γ by optional stopping. The calibrated γ is ≈ 6,900–7,600.
+  - **Theirs:** their method needs its thresholds rescaled by simulation (s = 1.031). Their 1,000-day thresholds kept
+    as they are give ARL₀ ≈ 7,750.
+- **The edge grows for small breaks:** the rate mixture is 28% faster at the paper's size and 33–41% faster for
+  small and tiny breaks. Their 250-day window caps the evidence; SR does not.
+- **`allmix` beats their method in all 10 scenarios** (11–40% faster).
+- **Break timing:** delays are the same for breaks at day 500 and day 5,000.
+- **Checked on the full GARCH model** (`15_garch_no_end_date.py`; `EXTENSION3_RESULTS.md` § 4.5): GARCH breaks keep
+  their size for 30,000 days, their misses are slightly *less* clustered than iid, and the iid calibration gives
+  ARL₀ ≈ 10,000 on no-break GARCH paths (all within 1 SE).
