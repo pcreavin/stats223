@@ -119,61 +119,51 @@ def fig1(lv=0.95, t=400, bp=0.85):
 
 
 # =========================================================================== fig2: what can be detected
-FIG2_PANELS = [("understated", "Understated risk", "rate: VaR and CoVaR × u", "VaR and CoVaR × u"),
-               ("spillover", "Bank losses spill over", "joint misses only", "bank loss × κ on stress days"),
-               ("link", "Model ignores the systemic link", "joint misses only", "bank's mean correlation ρ̂"),
-               ("regime_u1", "Calm / turbulent regimes", "timing only (rates nominal)", "turbulent variance ×"),
-               ("z_cluster", "Misses come in bursts", "timing only (rate nominal)", "miss probability in a burst"),
-               ("tails", "Thin-tailed (Gaussian) model", "mixed directions", "bank's model")]
-FIG2_DETS = ("theirs", "rate23", "selfmix", "allmix23", "sep")
-FIG2_LABEL = dict(theirs="theirs (Joint)", rate23="rate mixture", selfmix="self-exciting", allmix23="rate + self-exc.",
-                  sep="separate bettors")
-FIG2_STYLE = dict(theirs=dict(color=C_THEIRS, marker="o"), rate23=dict(color="#257de0", marker="s"),
-                  selfmix=dict(color="#00b894", marker="D"), allmix23=dict(color="#f2a600", marker="X"),
-                  sep=dict(color="#ee7fac", marker="v"))
-FIG2_NONE = dict(understated=1.0, spillover=1.0, link=0.5, regime_u1=1.0, z_cluster=0.05, tails=5.0)
-FIG2_REV = dict(understated=True, link=True)
-
-
-def _fig2_label(fam, s):
-    if fam == "tails":
-        return "Gaussian" if not np.isfinite(s) else f"t$_{{{s:g}}}$"
-    if fam == "z_cluster":
-        return f"{100 * s:.0f}%"
-    return f"{s:g}"
+# Four failure types, one per panel, in plain words. Three lines per panel: theirs, our combined detector, and the
+# single bet aimed at that kind of failure. x = how strong the failure is (0 = no break: the false-alarm rate).
+FIG2_PANELS = [  # family, title, kind, x label, specialist, tick formatter, reverse order
+    ("understated", "Risk understated", "rate failure", "how much VaR and CoVaR are too low", "rate23",
+     lambda s: f"{100 * (1 - s):.0f}%", True),
+    ("spillover", "Spillover: bank loses more on stress days", "joint-only failure", "bank's stress-day losses, × modelled",
+     "sep", lambda s: f"×{s:g}", False),
+    ("regime_u1", "Calm and turbulent spells", "timing failure (miss rate stays 5%)",
+     "volatility in turbulent spells, × calm", "selfmix", lambda s: f"×{s:g}", False),
+    ("z_cluster", "Misses come in bursts", "timing failure (miss rate stays 5%)", "chance of a miss on a burst day",
+     "selfmix", lambda s: f"{100 * s:.0f}%", False)]
+FIG2_NONE = dict(understated="0%", spillover="×1", regime_u1="×1", z_cluster="5%")
+FIG2_SPEC = dict(rate23="rate mixture", sep="separate bettors", selfmix="self-exciting bettor")
 
 
 def fig2(lv=0.95, t=400):
     tab = pd.read_csv(paths.DERIVED / "exp19" / "summary.csv")
     nb = tab[np.isclose(tab.level, lv) & (tab.family == "no_break") & (tab.t_star == 1000)].set_index("detector")
-    fig, axes = plt.subplots(2, 3, figsize=(7.4, 4.9), sharey=True)
-    for ax, (fam, title, kind, xl) in zip(axes.flat, FIG2_PANELS):
+    fig, axes = plt.subplots(2, 2, figsize=(7.0, 5.2), sharey=True)
+    for ax, (fam, title, kind, xl, spec, fmt, rev) in zip(axes.flat, FIG2_PANELS):
         g = tab[np.isclose(tab.level, lv) & (tab.family == fam) & (tab.t_star == t)]
-        xs = sorted(g.strength.unique(), reverse=FIG2_REV.get(fam, False))
-        ax.axhspan(0, 0.15, color=SHADE, lw=0, zorder=0)
-        for d in FIG2_DETS:
+        xs = sorted(g.strength.unique(), reverse=rev)
+        ax.axhspan(0, 15, color=SHADE, lw=0, zorder=0)
+        lines = (("theirs", "DH's detector", dict(color=C_THEIRS, marker="o", ls="-", lw=1.6)),
+                 ("all3", "our combined detector", dict(color=INK, marker="s", ls="-", lw=2.0)),
+                 (spec, f"best single bet: {FIG2_SPEC[spec]}", dict(color=C_OURS, marker="^", ls="--", lw=1.4)))
+        for d, lab, st in lines:
             o = g[g.detector == d].set_index("strength").after
-            if d not in nb.index or len(o) < len(xs):
-                continue                                           # not computed yet
             y = [nb.loc[d, "any_alarm"]] + [o.loc[x] for x in xs]
-            ax.plot(range(len(xs) + 1), 100 * np.array(y), lw=1.6, ms=4.5, mfc="white", mew=1.3, label=FIG2_LABEL[d],
-                    **FIG2_STYLE[d])
-        ax.set_xticks(range(len(xs) + 1), ["none"] + [_fig2_label(fam, x) for x in xs])
-        ax.set_title(f"{title}\n", fontsize=8.5, color=INK, loc="left", pad=2)
-        ax.text(0, 1.0, kind, transform=ax.transAxes, fontsize=7, color=INK2, va="bottom")
+            ax.plot(range(len(xs) + 1), 100 * np.array(y), ms=4.5, mfc="white", mew=1.3, label=lab, **st)
+        ax.set_xticks(range(len(xs) + 1), [FIG2_NONE[fam]] + [fmt(x) for x in xs], fontsize=7)
+        ax.set_title(title, fontsize=9, color=INK, loc="left", pad=12)
+        ax.text(0, 1.02, kind, transform=ax.transAxes, fontsize=7, color=INK2, va="bottom")
         ax.set_xlabel(xl, fontsize=7.5, color=INK2)
         ax.set_ylim(0, 102)
         _style(ax)
-        ax.tick_params(labelsize=7)
+        ax.legend(loc="upper left", fontsize=6.5, frameon=False)
+        ax.text(len(xs), 4, "below 15%: no better than chance", fontsize=6.5, color=INK2, ha="right")
     for ax in axes[:, 0]:
-        ax.set_ylabel("detected after the break (%)", fontsize=7.5, color=INK2)
-    h, l = axes.flat[0].get_legend_handles_labels()
-    fig.legend(h, l, loc="lower center", ncol=len(h), frameon=False, fontsize=7.5)
-    fig.tight_layout(rect=(0, 0.05, 1, 1), h_pad=1.2, w_pad=0.8)
+        ax.set_ylabel("breaks detected (%)", fontsize=8, color=INK2)
+    fig.tight_layout(h_pad=1.4, w_pad=1.0)
     for ext in ("png", "pdf"):
         fig.savefig(OUT / f"fig2_detectability.{ext}", dpi=200)
     plt.close(fig)
-    print("fig2: detectors drawn:", l)
+    print("fig2 written")
 
 
 # =========================================================================== fig3: what drives the gain

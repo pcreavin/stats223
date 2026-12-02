@@ -49,8 +49,8 @@ def bold_max(vals, fmt=f1, skip=()):
 
 # =========================================================================== Table 1: the paper's break
 def tab_paper():
-    dets = ("theirs", "rate23", "allmix23", "sep")
-    rows = [("$t^*=400$", 400, 0.85), ("$t^*=700$", 700, 0.85), ("$t^*=850$", 850, 0.85), ("$t^*=950$", 950, 0.85),
+    dets = ("theirs", "rate23", "sep", "all3")
+    rows = [("$t^*=0$", 0, 0.85), ("$t^*=400$", 400, 0.85), ("$t^*=700$", 700, 0.85), ("$t^*=850$", 850, 0.85), ("$t^*=950$", 950, 0.85),
             ("$t^*=0$, $\\beta_{\\text{post}}=0.75$", 0, 0.75)]
     lines = []
     for label, t, bp in rows:
@@ -68,16 +68,16 @@ def tab_paper():
 # =========================================================================== Table 2: scorecard
 MAP_ROWS = [("Risk understated by 10\\%", "rate", "understated", 0.9), ("Risk understated by 20\\%", "rate", "understated", 0.8),
             ("VaR only understated by 15\\%", "rate", "var_only", 0.85),
-            ("Bank losses $1.5\\times$ on stress days", "joint only", "spillover", 1.5),
+            ("Spillover: bank losses $1.5\\times$ on stress days", "joint only", "spillover", 1.5),
             ("Bank ignores the link ($\\hat\\rho=0$)", "joint only", "link", 0.0),
-            ("Correlations rise (contagion)", "joint only", "contagion", 0.9),
+            ("Market--bank link strengthens only", "joint only", "contagion", 0.9),
             ("Calm/turbulent regimes, $\\times10$", "timing", "regime_u1", 10.0),
             ("Misses in bursts (25\\% in a burst)", "timing", "z_cluster", 0.25),
             ("Longer volatility spells ($\\alpha+\\beta=0.98$)", "timing", "spells", 0.98),
             ("Sharper reactions ($\\alpha=0.4$)", "timing", "sharper", 0.4),
             ("Static (historical-simulation) VaR", "timing", "slow", 0.0),
             ("Gaussian model in a $t_5$ market", "mixed", "tails", np.inf)]
-BEST_FROM = {"rate23": "rate", "plugin": "plug-in", "selfmix": "self-exc.", "sep": "separate"}
+BEST_FROM = {"rate23": "rate", "selfmix": "self-exc.", "sep": "separate"}   # the single bets defined in the report
 
 
 def classify(x):
@@ -90,7 +90,7 @@ def tab_map(t=400):
     for label, kind, fam, s in MAP_ROWS:
         v = g[(g.family == fam) & np.isclose(g.strength, s)].set_index("detector").after
         best = max(BEST_FROM, key=lambda d: v[d])
-        lines.append(f"{label} & {kind} & {f1(v['theirs'])} & {f1(v['allmix23'])} & {f1(v['sep'])} & "
+        lines.append(f"{label} & {kind} & {f1(v['theirs'])} & {f1(v['all3'])} & {f1(v['sep'])} & "
                      f"{f1(v[best])} {BEST_FROM[best]} ({classify(v[best])})\\\\")
     return "\n".join(lines) + "\n"
 
@@ -154,9 +154,36 @@ def tab_ned(t=500):
     return "\n".join(lines) + "\n"
 
 
+# =========================================================================== ablation (exp 20): from theirs to ours
+ABL_STEPS = [("theirs", "DH's detector (window statistic)"),
+             ("sep_fix250_d250", "1. Bet instead, same 250-day window"),
+             ("sep_w250_d250", "2. + start a new bettor every day"),
+             ("sep_full_d250", "3. + remember everything (no window)"),
+             ("sep_full_d1", "4. + alarms allowed before day 250"),
+             ("joint23_full_d1", "5. + one bettor for both kinds of miss")]
+ABL_COLS = [("paper", 0.85, 850), ("understated", 0.85, 400), ("spillover", 1.75, 400), ("link", 0.0, 400)]
+
+
+def tab_ablation():
+    a = pd.read_csv(paths.DERIVED / "exp20" / "summary.csv")
+    vals = {}
+    for fam, s, t in ABL_COLS:
+        h = a[np.isclose(a.level, LV) & (a.family == fam) & np.isclose(a.strength, s) & (a.t_star == t)].set_index("variant")
+        vals[fam] = [100 * h.loc[v, "after"] for v, _ in ABL_STEPS]
+    lines = []
+    for k, (_, label) in enumerate(ABL_STEPS):
+        cells = []
+        for fam, _, _ in ABL_COLS:
+            v, prev = round(vals[fam][k]), round(vals[fam][k - 1])     # differences of the shown (rounded) values
+            d = v - prev
+            cells.append(f"{v}" if k == 0 else f"{v} ({'+' if d > 0 else ''}{d})")
+        lines.append(f"{label} & " + " & ".join(cells) + "\\\\")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, fn in (("tab_paper", tab_paper), ("tab_map", tab_map), ("tab_banks", tab_banks), ("tab_estim", tab_estim), ("tab_ned", tab_ned)):
+    for name, fn in (("tab_paper", tab_paper), ("tab_map", tab_map), ("tab_banks", tab_banks), ("tab_estim", tab_estim), ("tab_ned", tab_ned), ("tab_ablation", tab_ablation)):
         (OUT / f"{name}.tex").write_text(fn())
         print(f"== {name}.tex\n{(OUT / f'{name}.tex').read_text()}")
 
