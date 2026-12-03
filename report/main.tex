@@ -30,13 +30,13 @@
 
 \begin{abstract}
 Banks forecast tomorrow's worst-case losses every day, and supervisors check those forecasts against what actually
-happens. Dimitriadis and Hoga (2026) monitor a bank's Value-at-Risk (VaR) and its systemic risk (CoVaR) by counting
+happens. Dimitriadis and Hoga (2026; DH below) monitor a bank's Value-at-Risk (VaR) and its systemic risk (CoVaR) by counting
 forecast misses in a rolling one-year window, with thresholds set by simulation. We keep their data, the daily record
 of whether the market and the bank exceeded their forecasts, and replace the window statistics with a
 betting detector (an \emph{e-detector}). Every day it bets that the forecasts are wrong, and it raises an alarm when
 the accumulated winnings are large. The design choice is what to bet on. We propose bets aimed at the ways models fail, including a new
-\emph{self-exciting} bet that learns online whether misses come in spells. At the same false-alarm rate, betting catches
-57\% of breaks that start in the last 150 of 1,000 days in the paper's own design, against their 35\%. Across 638
+\emph{self-exciting} bet that learns online whether misses come in spells. In DH's own simulations, with both detectors at the same
+10\% false-alarm rate over 1,000 days, our power for a break on day 850 is 57\%, against 35\% for DH's detector. Across 638
 simulated scenarios, our combined detector catches significantly more breaks in 494 and fewer in 32. We show where the gain comes from, prove that one kind of failure cannot be
 detected from one bank's misses by any method, and check the detectors with several banks and with estimated models.
 \end{abstract}
