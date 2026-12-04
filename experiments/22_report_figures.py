@@ -141,7 +141,6 @@ def fig2(lv=0.95, t=400):
     for ax, (fam, title, kind, xl, spec, fmt, rev) in zip(axes.flat, FIG2_PANELS):
         g = tab[np.isclose(tab.level, lv) & (tab.family == fam) & (tab.t_star == t)]
         xs = sorted(g.strength.unique(), reverse=rev)
-        ax.axhspan(0, 15, color=SHADE, lw=0, zorder=0)
         lines = (("theirs", "DH's detector", dict(color=C_THEIRS, marker="o", ls="-", lw=1.6)),
                  ("all3", "our combined detector", dict(color=INK, marker="s", ls="-", lw=2.0)),
                  (spec, f"best single bet: {FIG2_SPEC[spec]}", dict(color=C_OURS, marker="^", ls="--", lw=1.4)))
@@ -156,7 +155,6 @@ def fig2(lv=0.95, t=400):
         ax.set_ylim(0, 102)
         _style(ax)
         ax.legend(loc="upper left", fontsize=6.5, frameon=False)
-        ax.text(len(xs), 4, "below 15%: no better than chance", fontsize=6.5, color=INK2, ha="right")
     for ax in axes[:, 0]:
         ax.set_ylabel("breaks detected (%)", fontsize=8, color=INK2)
     fig.tight_layout(h_pad=1.4, w_pad=1.0)
