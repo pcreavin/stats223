@@ -19,7 +19,8 @@ Checks: A1 joint_full_d1 = exp 19's rate alarm days, exactly; A2 the windowed SR
 start days; A3 every variant's no-break false-alarm rate within 3 SE of 10%; A4 the separate variants' two halves
 have equal null false-alarm rates.
 
-Usage: python experiments/20_pooling_ablation.py [--jobs 4] [--smoke]
+Usage: python experiments/20_pooling_ablation.py --calibrate-only     # thresholds only; run before exp 19
+       python experiments/20_pooling_ablation.py [--jobs 4] [--smoke]   # after exp 19 (uses its alarm days)
 """
 from __future__ import annotations
 
@@ -257,11 +258,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--calibrate-only", action="store_true",
+                    help="only write the thresholds (exp 19 needs the separate bettors' ones before it runs)")
     a = ap.parse_args()
-    reg = b.registry({"paper", "spillover", "fc", "no_break"})
-    reg = reg[reg.family.isin(FAMILIES + ("no_break",))].reset_index(drop=True)
     t0 = time.time()
     cal = calibrate(SMOKE["B"] if a.smoke else ec.CAL_B)
+    if a.calibrate_only:
+        print(cal.round(4).to_string(index=False))
+        print(f"\nthresholds written to {OUT}; total {time.time() - t0:.0f}s")
+        return
+    reg = b.registry({"paper", "spillover", "fc", "no_break"})
+    reg = reg[reg.family.isin(FAMILIES + ("no_break",))].reset_index(drop=True)
     jobs = [(r.name, r.level, cal, a.smoke) for r in reg.itertuples()]
     with ProcessPoolExecutor(a.jobs) as pool:
         for k, (name, sec) in enumerate(pool.map(compute, jobs), 1):

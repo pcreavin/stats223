@@ -1,10 +1,11 @@
 """Experiment 26: the report's tables, written from the result files (report/tables/*.tex), so no number is copied by
 hand. main.tex pulls each table body in with \\input.
 
-  tab_paper.tex  Table 1: the paper's break (exp 19), detection after the break and median delay on common paths
-  tab_map.tex    Table 2: scorecard at t* = 400, level 0.95 (exp 19)
-  tab_banks.tex  Table 3: five banks (exp 21)
-  tab_estim.tex  estimated parameters (exp 23): no-break false alarms and detection
+  tab_paper.tex     Table 2: the paper's break (exp 19), detection after the break and median delay on common paths
+  tab_ablation.tex  Table 3: from their detector to ours, one change at a time (exp 20)
+  tab_banks.tex     Table 4: five banks (exp 21)
+  tab_estim.tex     Table 5: estimated parameters (exp 23 paths, exp 19 benchmark): false alarms and detection
+  tab_map.tex       Table 6: representative scenarios at t* = 400, level 0.95 (exp 19)
 
 Usage: python experiments/26_report_tables.py
 """
@@ -129,27 +130,6 @@ def tab_estim():
     return "\n".join(lines) + "\n"
 
 
-# =========================================================================== no end date (exp 14 rerun on the frozen set)
-def tab_ned(t=500):
-    fz = pd.read_csv(paths.DERIVED / "exp14_M1000_s2026_frozen_summary.csv")
-    old = paths.DERIVED / "exp14_M1000_s2026_summary.csv"                # Sahil's 12-bet run, reproduced here
-    sa = pd.read_csv(old) if old.exists() else None
-    dets = ("theirs", "rate23", "all3", "selfmix")
-    rows = [("paper", "paper's size ($\\times2.22$)"), ("medium", "medium ($\\times1.65$)"), ("small", "small ($\\times1.27$)"),
-            ("tiny", "tiny ($\\times1.15$)"), ("cluster", "bursts, rate unchanged")]
-    lines = []
-    for sc, label in rows:
-        g = fz[(fz.scenario == sc) & (fz.t_star == t) & (fz.threshold == "cal")].set_index("detector").delay_median
-        v = [g[d] for d in dets]
-        best = min(v[1:])
-        cells = [d0(v[0])] + [(f"\\textbf{{{d0(x)}}}" if np.isclose(x, best) else d0(x)) for x in v[1:]]
-        if sa is not None:
-            h = sa[(sa.scenario == sc) & (sa.t_star == t) & (sa.threshold == "cal")].set_index("detector").delay_median
-            cells.append(d0(h["rate"]))
-        lines.append(f"{label} & " + " & ".join(cells) + "\\\\")
-    return "\n".join(lines) + "\n"
-
-
 # =========================================================================== ablation (exp 20): from theirs to ours
 ABL_STEPS = [("theirs", "DH's detector (window statistic)"),
              ("sep_fix250_d250", "1. Bet instead, same 250-day window"),
@@ -179,7 +159,7 @@ def tab_ablation():
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, fn in (("tab_paper", tab_paper), ("tab_map", tab_map), ("tab_banks", tab_banks), ("tab_estim", tab_estim), ("tab_ned", tab_ned), ("tab_ablation", tab_ablation)):
+    for name, fn in (("tab_paper", tab_paper), ("tab_map", tab_map), ("tab_banks", tab_banks), ("tab_estim", tab_estim), ("tab_ablation", tab_ablation)):
         (OUT / f"{name}.tex").write_text(fn())
         print(f"== {name}.tex\n{(OUT / f'{name}.tex').read_text()}")
 
