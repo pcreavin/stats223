@@ -71,17 +71,13 @@ MAP_ROWS = [("Risk understated by 10\\%", "rate", "understated", 0.9), ("Risk un
             ("Spillover: bank losses $1.5\\times$ on stress days", "joint only", "spillover", 1.5),
             ("Bank ignores the link ($\\hat\\rho=0$)", "joint only", "link", 0.0),
             ("Market--bank link strengthens only", "joint only", "contagion", 0.9),
-            ("Calm/turbulent regimes, $\\times10$", "timing", "regime_u1", 10.0),
+            ("Calm/turbulent regimes, turbulent variance $\\times10$", "timing", "regime_u1", 10.0),
             ("Misses in bursts (25\\% in a burst)", "timing", "z_cluster", 0.25),
             ("Longer volatility spells ($\\alpha+\\beta=0.98$)", "timing", "spells", 0.98),
             ("Sharper reactions ($\\alpha=0.4$)", "timing", "sharper", 0.4),
             ("Static (historical-simulation) VaR", "timing", "slow", 0.0),
             ("Gaussian model in a $t_5$ market", "mixed", "tails", np.inf)]
 BEST_FROM = {"rate23": "rate", "selfmix": "self-exc.", "sep": "separate"}   # the single bets defined in the report
-
-
-def classify(x):
-    return "not detectable" if x <= 0.15 else "weak" if x <= 0.35 else "detectable" if x <= 0.75 else "reliable"
 
 
 def tab_map(t=400):
@@ -91,7 +87,7 @@ def tab_map(t=400):
         v = g[(g.family == fam) & np.isclose(g.strength, s)].set_index("detector").after
         best = max(BEST_FROM, key=lambda d: v[d])
         lines.append(f"{label} & {kind} & {f1(v['theirs'])} & {f1(v['all3'])} & {f1(v['sep'])} & "
-                     f"{f1(v[best])} {BEST_FROM[best]} ({classify(v[best])})\\\\")
+                     f"{f1(v[best])} {BEST_FROM[best]}\\\\")
     return "\n".join(lines) + "\n"
 
 

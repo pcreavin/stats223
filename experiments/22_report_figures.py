@@ -127,7 +127,7 @@ FIG2_PANELS = [  # family, title, kind, x label, specialist, tick formatter, rev
     ("spillover", "Spillover: bank loses more on stress days", "joint-only failure", "bank's stress-day losses, × modelled",
      "sep", lambda s: f"×{s:g}", False),
     ("regime_u1", "Calm and turbulent spells", "timing failure (miss rate stays 5%)",
-     "volatility in turbulent spells, × calm", "selfmix", lambda s: f"×{s:g}", False),
+     "variance in turbulent spells, × pre-break", "selfmix", lambda s: f"×{s:g}", False),
     ("z_cluster", "Misses come in bursts", "timing failure (miss rate stays 5%)", "chance of a miss on a burst day",
      "selfmix", lambda s: f"{100 * s:.0f}%", False)]
 FIG2_NONE = dict(understated="0%", spillover="×1", regime_u1="×1", z_cluster="5%")
